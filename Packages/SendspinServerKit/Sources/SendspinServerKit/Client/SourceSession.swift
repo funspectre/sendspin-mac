@@ -82,6 +82,8 @@ actor SourceSession {
 
     // Clock.
     private var filter = TimeFilter()
+    /// `ServerClock.sleptMicros()` when it was last fed.
+    private var filterSleptUs = ServerClock.sleptMicros()
     private var timeSync: Task<Void, Never>?
     private var timeReply: CheckedContinuation<(ServerTimeReceived, Int64)?, Never>?
     private var timeExchange = 0
@@ -632,14 +634,20 @@ actor SourceSession {
                 guard let self else { return }
                 let started = clock.now
                 await self.syncBurst()
-                let next = await self.converged ? started + .seconds(9) : clock.now + .milliseconds(100)
+                let next = await self.clockIsMeasured ? started + .seconds(9) : clock.now + .milliseconds(100)
                 try? await Task.sleep(until: next, clock: clock)
             }
         }
     }
 
+    /// Converged, and the Mac hasn't slept since.
+    private var clockIsMeasured: Bool {
+        converged && !TimeFilter.sleptBetween(filterSleptUs, ServerClock.sleptMicros())
+    }
+
     private func syncBurst() async {
         var best: (measurement: Int64, maxError: Int64, at: Int64)?
+        let sleptUs = ServerClock.sleptMicros()
         let startUs = ServerClock.nowMicros()
         for _ in 0..<8 {
             guard !rehandshaking else { return }
@@ -668,7 +676,14 @@ actor SourceSession {
             let maxError = ((t4 - t1) - (time.serverTransmitted - time.serverReceived)) / 2
             if best == nil || maxError < best!.maxError { best = (measurement, maxError, t4) }
         }
-        guard let best else { return }
+        // The Mac slept during the burst: its exchanges don't agree. The next one starts at once.
+        guard let best, !TimeFilter.sleptBetween(sleptUs, ServerClock.sleptMicros()) else { return }
+        if TimeFilter.sleptBetween(filterSleptUs, sleptUs) {
+            // The filter would take minutes to believe the jump, and play out of sync until then.
+            Log.info("Source: the Mac slept; measuring the server's clock again")
+            filter = TimeFilter()
+        }
+        filterSleptUs = sleptUs
         let wasConverged = converged
         // As measured: the filter discards a max_error of 0 or less (messaging.md, Time filter update).
         filter.update(measurement: best.measurement, maxError: best.maxError, timeAdded: best.at)
