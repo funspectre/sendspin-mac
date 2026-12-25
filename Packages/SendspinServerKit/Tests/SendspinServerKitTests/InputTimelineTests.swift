@@ -56,7 +56,8 @@ struct InputTimelineTests {
         #expect(dropped.count == 199 && doubled.count == 201)
         #expect(dropped.last == 199 && doubled.last == 199 && doubled.first == 0)
         for signal in [dropped, doubled] {
-            #expect(zip(signal, signal.dropFirst()).allSatisfy { $1 - $0 >= 0 && $1 - $0 <= 1 + 1.0 / 64 })
+            let steps: [Float] = zip(signal, signal.dropFirst()).map { $1 - $0 }
+            #expect(steps.allSatisfy { (0...(1 + 1.0 / 64)).contains($0) })
         }
     }
 }
