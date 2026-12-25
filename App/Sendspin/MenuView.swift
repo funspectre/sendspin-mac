@@ -19,10 +19,14 @@ struct MenuView: View {
             if bridge.driverInstalled {
                 Divider()
                 outputs
-            } else if bridge.sourceStatus.playing, let local = bridge.players.first(where: \.isLocal) {
+            } else if bridge.sourceStatus.playing {
                 // A server plays here without the driver too.
                 Divider()
-                PlayerRow(player: local, bridge: bridge)
+                if bridge.serverPlaysOnOwnOutput, let local = bridge.players.first(where: \.isLocal) {
+                    PlayerRow(player: local, bridge: bridge)
+                } else {
+                    ServerOutputSection(bridge: bridge)
+                }
             }
             Divider()
             HStack {
@@ -181,6 +185,11 @@ struct MenuView: View {
             if bridge.offersServer {
                 ServerRows(bridge: bridge)
             }
+            if bridge.sourceStatus.playing, !bridge.serverPlaysOnOwnOutput {
+                Divider()
+                    .padding(.vertical, 4)
+                ServerOutputSection(bridge: bridge)
+            }
             if bridge.showsSources {
                 Divider()
                     .padding(.vertical, 4)
@@ -230,7 +239,7 @@ private struct Harpoons: Shape {
     }
 }
 
-/// Under the Mac's own output, while a server plays on it: who, linking to Music Assistant,
+/// Under the output a server plays on, while it does: who, linking to Music Assistant,
 /// where what plays is chosen, and in what format. The row's slider is its volume too; the
 /// server's mute is its own, so it's said, and undone, here.
 private struct ServerPlaybackCaption: View {
@@ -243,9 +252,27 @@ private struct ServerPlaybackCaption: View {
                 .accessibilityHidden(true)
             Text(text)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: bridge.sourceStatus.playerMuted ? nil : .infinity, alignment: .leading)
             if bridge.sourceStatus.playerMuted {
                 Button("Unmute") { bridge.unmuteServerPlayback() }
                     .buttonStyle(.link)
+                Spacer(minLength: 0)
+            }
+            if bridge.serverPlaysOnOwnOutput {
+                // Only the server's audio; the row's chevron changes the output for both.
+                Menu {
+                    PlayerOutputPicker(bridge: bridge)
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                } label: {
+                    Text("Move").foregroundStyle(.link)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Move \(bridge.sourceServerName) to another output")
+                .accessibilityLabel("Move \(bridge.sourceServerName) to another output")
             }
         }
         .font(.caption)
@@ -261,6 +288,70 @@ private struct ServerPlaybackCaption: View {
         let state = bridge.sourceStatus.playerMuted ? " is muted here"
             : " plays here · \(BridgeController.StreamFormat.label(of: format))"
         return name + AttributedString(state)
+    }
+}
+
+/// Which of the Mac's outputs a server's audio plays on: in the menu while it plays, and in
+/// Settings. One that's away stays chosen; the Mac's own output takes over meanwhile.
+struct PlayerOutputPicker: View {
+    let bridge: BridgeController
+
+    var body: some View {
+        Picker("\(bridge.sourceServerName) plays on",
+               selection: Binding(get: { bridge.playerOutputUID }, set: { bridge.choosePlayerOutput(uid: $0) })) {
+            Text("This Mac's output").tag(String?.none)
+            Divider()
+            ForEach(bridge.playerOutputs, id: \.uid) { output in
+                Text(bridge.outputLabel(output)).tag(output.uid)
+            }
+            if let missing = bridge.missingPlayerOutputName {
+                Text("\(missing) (not connected)").tag(bridge.playerOutputUID)
+            }
+        }
+    }
+}
+
+/// The Mac's own output, as the Sound menu chooses it.
+private struct OwnOutputPicker: View {
+    let bridge: BridgeController
+
+    var body: some View {
+        Picker("Output", selection: Binding(get: { bridge.ownOutputUID }, set: { bridge.chooseOwnOutput(uid: $0) })) {
+            ForEach(bridge.playerOutputs, id: \.uid) { output in
+                Text(bridge.outputLabel(output)).tag(output.uid)
+            }
+        }
+        .pickerStyle(.inline)
+        .labelsHidden()
+    }
+}
+
+/// While a server plays on another output than the Mac's own: that output, with its volume.
+private struct ServerOutputSection: View {
+    let bridge: BridgeController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Play \(bridge.sourceServerName) on")
+                .font(.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.bottom, 2)
+            OutputRow(name: bridge.serverOutputName,
+                      glyph: .symbol(bridge.serverOutput.map(BridgeController.icon(for:)) ?? "speaker.wave.2.fill"),
+                      row: SpeakerMenu.sourceRow(chosen: true, connection: .connected), volume: volume,
+                      nameLabel: "\(bridge.sourceServerName) plays on \(bridge.serverOutputName)",
+                      deviceMenu: AnyView(PlayerOutputPicker(bridge: bridge).pickerStyle(.inline).labelsHidden()))
+            if let format = bridge.sourceStatus.playingFormat {
+                ServerPlaybackCaption(format: format, bridge: bridge)
+            }
+        }
+    }
+
+    private var volume: Binding<Double>? {
+        guard let volume = bridge.serverOutputVolume else { return nil }
+        return Binding(get: { Double(volume) }, set: { bridge.setServerOutputVolume(Int($0.rounded())) })
     }
 }
 
@@ -515,6 +606,7 @@ private struct PlayerRow: View {
         VStack(alignment: .leading, spacing: 2) {
             OutputRow(name: player.name, glyph: .symbol(player.isLocal ? bridge.localIcon : "hifispeaker.fill"),
                       row: row, volume: volume, format: formatLabel, statusHelp: statusHelp,
+                      deviceMenu: player.isLocal ? AnyView(OwnOutputPicker(bridge: bridge)) : nil,
                       onName: {
                           // A speaker that needs pairing: its name pairs it, by what it offers.
                           switch bridge.pairingWay(for: player) {
@@ -530,7 +622,7 @@ private struct PlayerRow: View {
                           case nil: break
                           }
                       })
-            if player.isLocal, let format = bridge.sourceStatus.playingFormat {
+            if player.isLocal, bridge.serverPlaysOnOwnOutput, let format = bridge.sourceStatus.playingFormat {
                 ServerPlaybackCaption(format: format, bridge: bridge)
             }
             if let phase = tokenPhase {
@@ -560,7 +652,7 @@ private struct PlayerRow: View {
     /// The slider, while it plays and its volume can be set: the Mac's own output also while
     /// only a server plays on it.
     private var volume: Binding<Double>? {
-        if player.isLocal, bridge.sourceStatus.playing, let volume = bridge.localVolume {
+        if player.isLocal, bridge.serverPlaysOnOwnOutput, bridge.sourceStatus.playing, let volume = bridge.localVolume {
             return Binding(get: { Double(volume) },
                            set: { bridge.setPlayerVolume(player.instanceName, Int($0.rounded())) })
         }

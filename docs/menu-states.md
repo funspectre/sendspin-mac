@@ -57,7 +57,8 @@ From top to bottom.
 | Notice | The driver is missing or outdated, or Local Network access is denied. One at a time, in that order. Without the driver there are no rows below. |
 | "Play this Mac's sound on" | Above the outputs. While a source is chosen: "Play [source] on". It says whose sound the rows below take, so the server's row is only ever where sound goes to. |
 | The Mac's own output | Always (its built-in speakers when nothing else is there). First, as in AirPlay's list. |
-| Under it: "[server] plays here" and the format | A server plays on this Mac, also without the driver, which it doesn't need: then this row is the only one. The server's name links to Music Assistant, where what plays is chosen. The row's slider shows and is its volume too, whether or not the Mac's sound plays there; the check is only about the Mac's sound. Muted by the server: "[server] is muted here", with Unmute. |
+| Under it: "[server] plays here" and the format | A server plays on this Mac, also without the driver, which it doesn't need: then this row is the only one. The server's name links to Music Assistant, where what plays is chosen. The row's slider shows and is its volume too, whether or not the Mac's sound plays there; the check is only about the Mac's sound. Muted by the server: "[server] is muted here", with Unmute. "Move" picks another output for it alone. |
+| "Play [server] on", an output with its volume, and the same caption | A server plays on another output than the Mac's own, chosen for it. Below the server's row; also without the driver. |
 | The Sendspin speakers | Each speaker found or in the group. |
 | Looking for speakers… | No Sendspin speaker is found or in the group, and no server is connected or paired. Links to [which speakers work](https://www.sendspin-audio.com/#speakers). |
 | The server (Music Assistant or another) | A server is connected to this Mac as its source, or paired with it (`offersServer`). Named after the server; see below. Without a check: it plays on what it chooses and doesn't group with the speakers. |
@@ -124,6 +125,11 @@ buffer grows to its output latency when that's longer. Alone, the Mac plays on i
 (see above). Either way the slider is the device's own volume. Muting the Mac mutes it too,
 without touching the device's own mute.
 
+The chevron in its row changes it, with the same list as for a server's audio (below). While the
+Mac plays directly that's the Mac's output, as in the Sound menu; while it plays through Sendspin,
+the new one plays along, and takes over when the Mac plays directly again. A server's audio that
+follows the Mac's own output moves too.
+
 An AirPlay output isn't groupable: macOS has the device only while it's the Mac's output, and
 removes it once Sendspin is. Choosing a Sendspin speaker moves the sound there, and the row
 falls back to the built-in speakers.
@@ -154,6 +160,15 @@ For Music Assistant, the server's name links to the URL it advertises over mDNS
 the input to Browse (`#/browse`). Without a URL, or for another server, the name is plain text.
 While the speakers are chosen, the server gets silence, so its stream stays open for when it's
 chosen again.
+
+### Where it plays on this Mac
+
+On the Mac's own output, or on an output chosen for it: under "Move" while it plays there, by the
+chevron in its own row once it plays elsewhere, or in Settings any time. The choice is only about the server's audio; the Mac's own sound stays where it
+is. The list is the Sound menu's without Sendspin's own device, which would send the audio out
+again; outputs with the same name say how they connect ("FiiO BTR5 (USB)"). The server's volume
+is that output's own. A chosen output that goes away stays chosen, "(not connected)" in the list:
+the Mac's own output takes over, and it plays there again once it's back.
 
 ### Pairing: by a code shown on this Mac
 

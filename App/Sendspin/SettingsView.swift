@@ -40,6 +40,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            serverOutput
             pairings
             unpairedSpeakers
             allowedSources
@@ -121,6 +122,21 @@ struct SettingsView: View {
             Button("OK") {}
         } message: {
             Text(uninstallError ?? "")
+        }
+    }
+
+    /// Where a paired server's audio plays on this Mac.
+    @ViewBuilder private var serverOutput: some View {
+        if bridge.sourceStatus.hasPairing || bridge.sourceStatus.paired {
+            Section {
+                PlayerOutputPicker(bridge: bridge)
+            } footer: {
+                Text(bridge.missingPlayerOutputName == nil
+                     ? "What \(bridge.sourceServerName) plays on this Mac. This Mac's output follows the Sound settings."
+                     : "Plays on \(bridge.serverOutputName) until the chosen output is back.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

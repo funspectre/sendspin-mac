@@ -42,6 +42,7 @@ public struct OutputRow: View {
     let onName: () -> Void
     let onCheck: () -> Void
     let nameLabel: String?
+    let deviceMenu: AnyView?
     @State private var hovering = false
 
     /// - Parameters:
@@ -50,11 +51,13 @@ public struct OutputRow: View {
     ///     hovering it.
     ///   - onName: clicking the icon or name, or the status beside it: play there only.
     ///   - onCheck: clicking the check (`row.click` says what it does).
+    ///   - deviceMenu: the devices this output can be changed to, behind a chevron.
     ///   - nameLabel: what clicking the name does, for VoiceOver; "Play on <name> only" by default.
     public init(name: String, glyph: OutputGlyph, row: SpeakerMenu.Row, volume: Binding<Double>? = nil,
-                format: String? = nil, statusHelp: String = "", nameLabel: String? = nil,
+                format: String? = nil, statusHelp: String = "", nameLabel: String? = nil, deviceMenu: AnyView? = nil,
                 onName: @escaping () -> Void = {}, onCheck: @escaping () -> Void = {}) {
         self.nameLabel = nameLabel
+        self.deviceMenu = deviceMenu
         self.name = name
         self.glyph = glyph
         self.row = row
@@ -67,31 +70,52 @@ public struct OutputRow: View {
 
     public var body: some View {
         HStack(spacing: 10) {
-            Button(action: onName) {
-                HStack(spacing: 10) {
-                    OutputIcon(glyph: glyph, isBlue: row.iconIsBlue)
-                    // While hovering the name, the format it receives takes its place. It's drawn
-                    // over the name, so nothing moves: the row has no room for both.
-                    let shownFormat = hovering ? format : nil
-                    Text(name)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .opacity(shownFormat == nil ? 1 : 0)
-                        .overlay(alignment: .leading) {
-                            if let shownFormat {
-                                Text(shownFormat)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .fixedSize()
+            // Without room between them: "MacBook Pro Speakers" just fits beside the slider.
+            HStack(spacing: 0) {
+                Button(action: onName) {
+                    HStack(spacing: 10) {
+                        OutputIcon(glyph: glyph, isBlue: row.iconIsBlue)
+                        // While hovering the name, the format it receives takes its place. It's drawn
+                        // over the name, so nothing moves: the row has no room for both.
+                        let shownFormat = hovering ? format : nil
+                        Text(name)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .opacity(shownFormat == nil ? 1 : 0)
+                            .overlay(alignment: .leading) {
+                                if let shownFormat {
+                                    Text(shownFormat)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
                             }
-                        }
-                        .onHover { hovering = $0 }
-                    Spacer(minLength: 8)
+                            .onHover { hovering = $0 }
+                        Spacer(minLength: deviceMenu == nil ? 8 : 0)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel(nameLabel ?? "Play on \(name) only")
+                if let deviceMenu {
+                    Menu { deviceMenu } label: {
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 14)
+                            // Easy to hit, into the room before the slider.
+                            .frame(width: 24, height: 38, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .padding(.trailing, -10)
+                    .help("Change the output")
+                    .accessibilityLabel("Change the output, now \(name)")
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(nameLabel ?? "Play on \(name) only")
 
             if let volume {
                 Slider(value: volume, in: 0...100)

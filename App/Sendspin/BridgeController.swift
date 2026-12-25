@@ -202,7 +202,7 @@ final class BridgeController {
     }
 
     /// The dot at the top of the menu (`SpeakerMenu.dot`).
-    var dot: SpeakerMenu.Dot {  SpeakerMenu.dot(sendspinIsOutput: isMacOutput, sendspinPlays: sendsSound) }
+    var dot: SpeakerMenu.Dot { SpeakerMenu.dot(sendspinIsOutput: isMacOutput, sendspinPlays: sendsSound) }
 
     /// A server found this Mac, or is paired with it: the menu offers the choice.
     var offersServer: Bool { sourceStatus.connected || sourceStatus.hasPairing }
@@ -311,8 +311,23 @@ final class BridgeController {
     private var localDevice: LocalOutput?
     /// Plays on it while it's ticked, in sync with the Sendspin speakers.
     private var localPlayer: LocalPlayer?
-    /// Plays a server's audio on it, such as Music Assistant's: this Mac as its player.
+    /// Plays a server's audio, such as Music Assistant's, on `serverOutput`: this Mac as its player.
     private var serverPlayer: LocalPlayer?
+    /// Where a server's audio plays: the output chosen for it while that's there, or else the
+    /// Mac's own output.
+    private(set) var serverOutput: LocalOutput?
+    /// Its volume, 0…100; nil when it has none to set.
+    private(set) var serverOutputVolume: Int? {
+        didSet {
+            guard serverOutputVolume != oldValue else { return }
+            Task { [source, serverOutputVolume] in await source.setPlayerVolume(serverOutputVolume) }
+        }
+    }
+    private var serverOutputObservations: [PropertyObservation] = []
+    /// The outputs a server's audio can play on.
+    private(set) var playerOutputs: [LocalOutput] = []
+    /// The one chosen, by UID, also while it's away; nil for the Mac's own output.
+    private(set) var playerOutputUID = UserDefaults.standard.string(forKey: "playerOutputUID")
     /// The output a `LocalPlayer` is being made for: making one reads the device.
     private var startingLocalPlayer: AudioDevice?
     private var localObservations: [PropertyObservation] = []
@@ -704,6 +719,7 @@ final class BridgeController {
         var headphonesPluggedIn: Bool
         var local: LocalOutput?
         var localVolume: Float32?
+        var playerOutputs: [LocalOutput]
     }
 
     /// The Mac's output, then its own output by the output it used last besides Sendspin.
@@ -723,7 +739,8 @@ final class BridgeController {
         }
         let local = localOutput(previousUID: previousUID)
         return OutputsReading(output: output, followedHeadphones: followed, headphonesPluggedIn: headphones != nil,
-                              local: local.map(LocalOutput.init), localVolume: local?.mainVolume)
+                              local: local.map(LocalOutput.init), localVolume: local?.mainVolume,
+                              playerOutputs: AudioDevice.playerOutputs().map(LocalOutput.init))
     }
 
     /// It can play along with the Sendspin speakers. An AirPlay output can't: macOS only has
@@ -733,12 +750,13 @@ final class BridgeController {
     }
 
     /// Its icon, as the macOS Sound menu has it.
-    var localIcon: String {
-        guard let localDevice else { return "laptopcomputer" }
-        let name = localDevice.name ?? ""
-        switch localDevice.transportType {
+    var localIcon: String { localDevice.map(Self.icon(for:)) ?? "laptopcomputer" }
+
+    static func icon(for output: LocalOutput) -> String {
+        let name = output.name ?? ""
+        switch output.transportType {
         case kAudioDeviceTransportTypeBuiltIn:
-            if localDevice.isHeadphones { return "headphones" }
+            if output.isHeadphones { return "headphones" }
             return name.localizedCaseInsensitiveContains("MacBook") ? "laptopcomputer" : "desktopcomputer"
         case kAudioDeviceTransportTypeAirPlay:
             if name.localizedCaseInsensitiveContains("HomePod mini") { return "homepodmini.fill" }
@@ -780,25 +798,119 @@ final class BridgeController {
             }
         }
         reconcileLocal()
-        updateServerPlayer()
         updateCapture()
     }
 
-    /// A server's audio always plays on the Mac's own output, whichever output the Mac's sound
-    /// goes to: never on the Sendspin device, which would send it out again.
-    private func updateServerPlayer() {
-        let device = localDevice?.device
+    /// Make this the Mac's own output: at once where the Mac plays directly, or else for when it
+    /// does, and for playing along with the Sendspin speakers.
+    func chooseOwnOutput(uid: String?) {
+        guard let uid, uid != localDevice?.uid, let device = playerOutputs.first(where: { $0.uid == uid })?.device,
+              !isSwitchingOutput else { return }
+        guard !isMacOutput else {
+            defaults.set(uid, forKey: "previousOutputUID")
+            refreshDefaultOutput()
+            return
+        }
+        isSwitchingOutput = true
         Task {
-            let player = await coreAudio.run { device.map { LocalPlayer(device: $0) } }
+            defer { isSwitchingOutput = false }
+            apply(await coreAudio.run {
+                do {
+                    try AudioDevice.setDefaultOutput(device)
+                } catch {
+                    Log.error("Couldn't change the Mac's output: \(error)")
+                }
+                return Self.readOutput()
+            })
+            refreshDefaultOutput()
+        }
+    }
+
+    var ownOutputUID: String? { localDevice?.uid }
+
+    // MARK: A server's audio on this Mac
+
+    /// Whether a server's audio plays on the Mac's own output, so it shows under its row.
+    var serverPlaysOnOwnOutput: Bool { serverOutput?.device == localDevice?.device }
+
+    var serverOutputName: String { serverOutput.map(outputLabel) ?? "This Mac" }
+
+    /// An output's name, with how it connects when another has the same.
+    func outputLabel(_ output: LocalOutput) -> String {
+        output.uid.flatMap { playerOutputLabels[$0] } ?? output.name ?? "This Mac"
+    }
+
+    private var playerOutputLabels: [String: String] {
+        PlayerOutputOption.labels(playerOutputs.compactMap { output in
+            output.uid.map { PlayerOutputOption(uid: $0, name: output.name ?? $0, transportType: output.transportType) }
+        })
+    }
+
+    /// The chosen output's name while it's away.
+    var missingPlayerOutputName: String? {
+        guard let playerOutputUID, !playerOutputs.contains(where: { $0.uid == playerOutputUID }) else { return nil }
+        return defaults.string(forKey: "playerOutputName") ?? "Chosen output"
+    }
+
+    /// Play a server's audio on this output; nil for the Mac's own, whichever that is.
+    func choosePlayerOutput(uid: String?) {
+        playerOutputUID = uid
+        defaults.set(uid, forKey: "playerOutputUID")
+        defaults.set(playerOutputs.first { $0.uid == uid }?.name, forKey: "playerOutputName")
+        updateServerOutput()
+    }
+
+    /// The chosen output, or the Mac's own while that's away: never the Sendspin device, which
+    /// would send a server's audio out again.
+    private func updateServerOutput() {
+        let chosen = playerOutputUID.flatMap { uid in playerOutputs.first { $0.uid == uid } }
+        let output = chosen ?? localDevice
+        let changed = output?.device != serverOutput?.device
+        serverOutput = output
+        guard changed else { return }
+        let device = output?.device
+        let volumeChanged: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor in self?.serverOutputVolumeChanged() }
+        }
+        Task {
+            let (player, volume, observations) = await coreAudio.run {
+                (device.map { LocalPlayer(device: $0) }, device?.mainVolume,
+                 device.map { [$0.observe(kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+                                          scope: kAudioObjectPropertyScopeOutput, volumeChanged)] } ?? [])
+            }
             // The output may have changed meanwhile.
-            guard localDevice?.device == device else {
+            guard serverOutput?.device == device else {
+                release(observations)
                 Task.detached { player?.shutdown() }
                 return
             }
+            release(serverOutputObservations)
+            serverOutputObservations = observations
+            serverOutputVolume = volume.map { Int(($0 * 100).rounded()) }
             let old = serverPlayer
             serverPlayer = player
             await source.setPlayerOutput(player)
             Task.detached { old?.shutdown() }
+        }
+    }
+
+    private func serverOutputVolumeChanged() {
+        guard let device = serverOutput?.device else { return }
+        Task {
+            let volume = await coreAudio.run { device.mainVolume }
+            guard serverOutput?.device == device else { return }
+            serverOutputVolume = volume.map { Int(($0 * 100).rounded()) }
+        }
+    }
+
+    /// The volume of the output a server's audio plays on: the device's own.
+    func setServerOutputVolume(_ volume: Int) {
+        guard let device = serverOutput?.device else { return }
+        serverOutputVolume = volume
+        if serverPlaysOnOwnOutput {
+            setPlayerVolume(Self.localKey, volume)
+        } else {
+            coreAudio.async { device.mainVolume = Float32(volume) / 100 }
         }
     }
 
@@ -850,12 +962,7 @@ final class BridgeController {
     }
 
     /// The device's own volume, 0…100: the slider in its row.
-    private(set) var localVolume: Int? {
-        didSet {
-            guard localVolume != oldValue else { return }
-            Task { [source, localVolume] in await source.setPlayerVolume(localVolume) }
-        }
-    }
+    private(set) var localVolume: Int?
 
     /// Its status in the list: always connected, with the device's own volume. Only while
     /// it's ticked does it count in the group (its volume, whether a speaker is connected).
@@ -986,7 +1093,7 @@ final class BridgeController {
     /// and once paired can play its audio anywhere, and play on it.
     private func startSource() {
         Task { [weak self, source] in
-            for await volume in source.volumeCommands { self?.setPlayerVolume(Self.localKey, volume) }
+            for await volume in source.volumeCommands { self?.setServerOutputVolume(volume) }
         }
         let source = source
         let sending = chosenDestination == .server
@@ -1970,6 +2077,8 @@ final class BridgeController {
             }
             headphonesPluggedIn = reading.headphonesPluggedIn
             setLocalDevice(reading.local, volume: reading.localVolume)
+            playerOutputs = reading.playerOutputs
+            updateServerOutput()
             // An AirPlay output chosen in Control Center can't be grouped with.
             if isDirect && !localCanPlayAlong { dissolveGroup() }
             updateCapture()

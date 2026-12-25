@@ -234,7 +234,7 @@ public struct AudioDevice: Hashable, Sendable {
         return value?.takeRetainedValue() as String?
     }
 
-    private func scalar<T>(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope,
+    func scalar<T>(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope,
                            as _: T.Type) -> T? {
         var address = Self.address(selector, scope)
         guard AudioObjectHasProperty(id, &address) else { return nil }
