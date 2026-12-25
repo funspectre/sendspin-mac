@@ -29,10 +29,7 @@ public final class LocalPlayer: PlayerOutput, @unchecked Sendable {
     private var remoteClock: RemoteClock?
 
     // `play` and `stop` only: the group calls them one at a time.
-    private var resampler: Resampler?
-    private var resamplerSourceRate: Int?
-    private var anchorUs: Int64?
-    private var framesOut: Int64 = 0
+    private var converter = PlayoutConverter()
     private var blocksPlayed = 0
 
     // Render thread only.
@@ -105,30 +102,7 @@ public final class LocalPlayer: PlayerOutput, @unchecked Sendable {
 
     public func play(_ pcm: PCMBuffer, timestampUs: Int64) {
         let rate = lock.withLock { playout.sampleRate }
-        var samples = Self.stereo(pcm.samples, channels: pcm.channels)
-        if pcm.sampleRate != rate {
-            if resampler == nil || resamplerSourceRate != pcm.sampleRate {
-                resampler = Resampler(from: pcm.sampleRate, to: rate, channels: PlayoutBuffer.channels)
-                resamplerSourceRate = pcm.sampleRate
-                anchorUs = nil
-            }
-            guard let resampler else { return }
-            samples = resampler.process(samples)
-        } else if resampler != nil {
-            resampler = nil
-            anchorUs = nil
-        }
-
-        // Timestamps from a running frame count, as the resampler changes block lengths; a
-        // jump in the group's timeline starts it again.
-        let expectedUs = anchorUs.map { $0 + framesOut * 1_000_000 / Int64(rate) }
-        if expectedUs.map({ abs($0 - timestampUs) > 10_000 }) ?? true {
-            anchorUs = timestampUs
-            framesOut = 0
-            resampler?.reset()
-        }
-        let startUs = anchorUs! + framesOut * 1_000_000 / Int64(rate)
-        framesOut += Int64(samples.count / PlayoutBuffer.channels)
+        guard let (samples, startUs) = converter.convert(pcm, timestampUs: timestampUs, to: rate) else { return }
 
         let (start, errorUs, counters) = lock.withLock {
             // The output changed rate meanwhile: this audio is at the old one.
@@ -152,7 +126,7 @@ public final class LocalPlayer: PlayerOutput, @unchecked Sendable {
             playout.reset()
             wantsOutput = false
         }
-        anchorUs = nil
+        converter.restart()
         queue.async { self.applyRunning() }
     }
 

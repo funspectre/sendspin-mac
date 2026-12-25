@@ -251,4 +251,32 @@ struct PlayerAudioPipelineTests {
         }
         #expect(afterGap == [1_000_000, 1_020_000])
     }
+
+    /// Blocks whose tail the resampler holds back aren't a gap: 4,608 frames is FFmpeg's FLAC block.
+    @Test(arguments: [1_200, 4_608, 7_200])
+    func resampledBlocksOfAnyLengthJoin(blockFrames: Int) throws {
+        let format = AudioFormatSpec(codec: .pcm, channels: 2, sampleRate: 44_100, bitDepth: 24)
+        var pipeline = try #require(PlayerAudioPipeline(format: format, sourceRate: 48_000, sourceChannels: 2))
+        let toneStep = 2 * Double.pi * 450
+        var left: [Double] = []
+        for block in 0..<40 {
+            let start = block * blockFrames
+            let samples = (start..<start + blockFrames).flatMap { frame -> [Float] in
+                let value = Float(0.5 * sin(toneStep * Double(frame) / 48_000))
+                return [value, value]
+            }
+            let input = PCMBuffer(samples: samples, sampleRate: 48_000, channels: 2)
+            for chunk in pipeline.process(input, timestampUs: Int64(start) * 1_000_000 / 48_000) {
+                let bytes = [UInt8](chunk.payload)
+                for i in stride(from: 0, to: bytes.count, by: 6) {
+                    let value = Int32(bytes[i]) << 8 | Int32(bytes[i + 1]) << 16 | Int32(bytes[i + 2]) << 24
+                    left.append(Double(value) / 2_147_483_648)
+                }
+            }
+        }
+        // A sine follows from its two samples before.
+        let factor = 2 * cos(toneStep / 44_100)
+        let clicks = (200..<left.count - 1).filter { abs(left[$0 + 1] + left[$0 - 1] - factor * left[$0]) > 0.001 }
+        #expect(clicks.isEmpty)
+    }
 }

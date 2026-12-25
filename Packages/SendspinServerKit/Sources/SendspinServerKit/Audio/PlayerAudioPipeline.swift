@@ -26,6 +26,8 @@ struct PlayerAudioPipeline {
     private var anchorUs: Int64?
     /// The input timestamp the anchor came from: later than it when held back by `endUs`.
     private var anchorInputUs: Int64?
+    /// Input frames since the anchor: more than `framesOut` accounts for, as the resampler holds some back.
+    private var framesIn: Int64 = 0
     private var framesOut: Int64 = 0
     /// FLAC frames timestamped so far since the anchor.
     private var flacFramesOut: Int64 = 0
@@ -77,13 +79,13 @@ struct PlayerAudioPipeline {
     /// Convert one input chunk into the chunks to send: PCM of 15 to 150 ms, or the FLAC frames
     /// it completed. Empty while the resampler, the encoder or a short PCM chunk is filling up.
     mutating func process(_ pcm: PCMBuffer, timestampUs: Int64) -> [Chunk] {
-        let rate = Int64(format.sampleRate)
         if let anchorInputUs {
-            let expectedUs = anchorInputUs + framesOut * 1_000_000 / rate
+            let expectedUs = anchorInputUs + framesIn * 1_000_000 / Int64(sourceRate)
             if abs(expectedUs - timestampUs) > Self.resyncThresholdUs { restart(at: timestampUs) }
         } else {
             restart(at: timestampUs)
         }
+        framesIn += Int64(pcm.frameCount)
 
         var samples = Self.mix(pcm.samples, from: pcm.channels, to: format.channels)
         if let resampler { samples = resampler.process(samples) }
@@ -156,6 +158,7 @@ struct PlayerAudioPipeline {
         // Never before audio already out: a chunk timestamped earlier would overlap it.
         anchorUs = max(timestampUs, endUs ?? timestampUs)
         anchorInputUs = timestampUs
+        framesIn = 0
         framesOut = 0
         flacFramesOut = 0
         pcmFramesOut = 0
