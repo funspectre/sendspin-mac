@@ -802,16 +802,8 @@ final class BridgeController {
         }
     }
 
-    /// Where a server's audio plays.
-    var localName: String { localDevice?.name ?? "This Mac" }
-
-    /// The volume of what a server plays here: the output's own, and 0 while it's muted.
-    var serverPlaybackVolume: Int? { sourceStatus.playerMuted ? localVolume.map { _ in 0 } : localVolume }
-
-    /// Setting a volume unmutes, as the volume keys do.
-    func setServerPlaybackVolume(_ volume: Int) {
-        if sourceStatus.playerMuted { Task { [source] in await source.setPlayerMuted(false) } }
-        setPlayerVolume(Self.localKey, volume)
+    func unmuteServerPlayback() {
+        Task { [source] in await source.setPlayerMuted(false) }
     }
 
     private func localVolumeChanged() {
@@ -858,7 +850,7 @@ final class BridgeController {
     }
 
     /// The device's own volume, 0…100: the slider in its row.
-    private var localVolume: Int? {
+    private(set) var localVolume: Int? {
         didSet {
             guard localVolume != oldValue else { return }
             Task { [source, localVolume] in await source.setPlayerVolume(localVolume) }
@@ -1433,6 +1425,9 @@ final class BridgeController {
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
+
+    /// The source that plays instead of the Mac's own sound; nil while that's what plays.
+    var chosenSourceName: String? { activeSource.map { playerNames[$0] ?? $0 } }
 
     /// Under Source, while sources are found.
     var showsSources: Bool { !sources.isEmpty }

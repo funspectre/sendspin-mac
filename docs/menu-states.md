@@ -53,13 +53,14 @@ From top to bottom.
 
 | Row | Shown when |
 |---|---|
-| Sendspin, and the dot | Always. The dot is blue with an up arrow while the Mac's sound goes out through Sendspin. A second one with a down arrow shows while a server or a source plays on this Mac ("Receiving: [name] plays on this Mac"), in place of the grey dot or the empty ring. Otherwise it's grey while the Mac's output is Sendspin but nothing goes out (silence, or every speaker in the group unavailable), an empty ring while the Mac plays directly. Its help and VoiceOver say which: "Playing: the Mac's sound goes through Sendspin", "In use: the Mac plays through Sendspin, but nothing goes out now" or "Not in use: the Mac plays directly". |
+| Sendspin, and the dot | Always. The dot is blue with an up arrow while the Mac's sound goes out through Sendspin. While a server or a source plays on this Mac it has a down arrow ("Receiving: [name] plays on this Mac"), and while both do, an up and a down harpoon (⥮), and its help says both. Otherwise it's grey while the Mac's output is Sendspin but nothing goes out (silence, or every speaker in the group unavailable), an empty ring while the Mac plays directly. Its help and VoiceOver say which: "Playing: the Mac's sound goes through Sendspin", "In use: the Mac plays through Sendspin, but nothing goes out now" or "Not in use: the Mac plays directly". |
 | Notice | The driver is missing or outdated, or Local Network access is denied. One at a time, in that order. Without the driver there are no rows below. |
+| "Play this Mac's sound on" | Above the outputs. While a source is chosen: "Play [source] on". It says whose sound the rows below take, so the server's row is only ever where sound goes to. |
 | The Mac's own output | Always (its built-in speakers when nothing else is there). First, as in AirPlay's list. |
+| Under it: "[server] plays here" and the format | A server plays on this Mac, also without the driver, which it doesn't need: then this row is the only one. The server's name links to Music Assistant, where what plays is chosen. The row's slider shows and is its volume too, whether or not the Mac's sound plays there; the check is only about the Mac's sound. Muted by the server: "[server] is muted here", with Unmute. |
 | The Sendspin speakers | Each speaker found or in the group. |
 | Looking for speakers… | No Sendspin speaker is found or in the group, and no server is connected or paired. Links to [which speakers work](https://www.sendspin-audio.com/#speakers). |
-| Divider, then the server (Music Assistant or another) | A server is connected to this Mac as its source, or paired with it (`offersServer`). Named after the server; see below. The divider: servers play on what they choose and don't group with the speakers. |
-| Divider, then "Playing on [the Mac's own output]" and the server | A server plays on this Mac, also without the driver, which it doesn't need. Its slider is the output's own volume, at 0 while it's muted; moving it unmutes. Hovering the name shows the format, clicking it opens Music Assistant, where what plays is chosen. It's not in the list above, which is where the Mac's sound goes: both can play at once. |
+| The server (Music Assistant or another) | A server is connected to this Mac as its source, or paired with it (`offersServer`). Named after the server; see below. Without a check: it plays on what it chooses and doesn't group with the speakers. |
 
 ## Sendspin or direct follows what's chosen
 

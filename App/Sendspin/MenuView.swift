@@ -19,10 +19,10 @@ struct MenuView: View {
             if bridge.driverInstalled {
                 Divider()
                 outputs
-            }
-            if let format = bridge.sourceStatus.playingFormat {
+            } else if bridge.sourceStatus.playing, let local = bridge.players.first(where: \.isLocal) {
+                // A server plays here without the driver too.
                 Divider()
-                ServerPlaybackSection(format: format, bridge: bridge)
+                PlayerRow(player: local, bridge: bridge)
             }
             Divider()
             HStack {
@@ -80,8 +80,8 @@ struct MenuView: View {
     }
 
     /// Whether Sendspin is in use, as the checks show a speaker (`SpeakerMenu.dot`): blue with an
-    /// up arrow while the Mac's sound goes out, and one with a down arrow while a server or a
-    /// source plays on this Mac (both can be). Otherwise a dot: grey while it's the Mac's output but nothing goes out, an empty ring while the Mac
+    /// up arrow while the Mac's sound goes out, a down arrow while a server or a source plays on
+    /// this Mac, and an up and a down harpoon (⥮) while both do. Otherwise a dot: grey while it's the Mac's output but nothing goes out, an empty ring while the Mac
     /// plays without it. Choosing where to play sets it; there's nothing to switch.
     private var header: some View {
         let dot = bridge.dot
@@ -101,11 +101,15 @@ struct MenuView: View {
                 .fontWeight(.semibold)
             Spacer()
             if let sender = bridge.receivesFrom {
-                DirectionMark(symbol: "arrow.down", label: "Receiving: \(sender) plays on this Mac")
-            }
-            if dot == .plays {
-                DirectionMark(symbol: "arrow.up", label: label)
-            } else if bridge.receivesFrom == nil {
+                let receiving = "Receiving: \(sender) plays on this Mac"
+                if dot == .plays {
+                    DirectionMark(direction: .both, label: "\(label)\n\(receiving)")
+                } else {
+                    DirectionMark(direction: .incoming, label: receiving)
+                }
+            } else if dot == .plays {
+                DirectionMark(direction: .outgoing, label: label)
+            } else {
                 Circle()
                     .fill(fill)
                     .overlay {
@@ -156,11 +160,18 @@ struct MenuView: View {
         }
     }
 
-    /// Where the Mac's sound can go: its own speakers and the Sendspin speakers, which play
-    /// together in sync, then below a divider the server (Music Assistant or another), which
-    /// plays on what it chooses and doesn't group with them.
+    /// Where the sound can go: the Mac's own speakers and the Sendspin speakers, which play
+    /// together in sync, then the server (Music Assistant or another), which plays on what it
+    /// chooses and doesn't group with them. The heading says whose sound: a server that plays
+    /// on this Mac isn't in it, and shows under the Mac's own output.
     private var outputs: some View {
         VStack(alignment: .leading, spacing: 2) {
+            Text("Play \(bridge.chosenSourceName ?? "this Mac's sound") on")
+                .font(.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.bottom, 2)
             ForEach(bridge.players) { player in
                 PlayerRow(player: player, bridge: bridge)
             }
@@ -168,8 +179,6 @@ struct MenuView: View {
                 LookingRow()
             }
             if bridge.offersServer {
-                Divider()
-                    .padding(.vertical, 4)
                 ServerRows(bridge: bridge)
             }
             if bridge.showsSources {
@@ -183,12 +192,15 @@ struct MenuView: View {
 
 /// Sound goes through Sendspin, in or out: the arrow says which way, not the colour alone.
 private struct DirectionMark: View {
-    let symbol: String
+    enum Direction {
+        case outgoing, incoming, both
+    }
+
+    let direction: Direction
     let label: String
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 9, weight: .bold))
+        arrow
             .foregroundStyle(.white)
             .frame(width: 16, height: 16)
             .background(Color.accentColor, in: Circle())
@@ -196,34 +208,59 @@ private struct DirectionMark: View {
             .accessibilityElement()
             .accessibilityLabel(label)
     }
+
+    @ViewBuilder private var arrow: some View {
+        switch direction {
+        case .outgoing: Image(systemName: "arrow.up").font(.system(size: 9, weight: .bold))
+        case .incoming: Image(systemName: "arrow.down").font(.system(size: 9, weight: .bold))
+        case .both: Harpoons().stroke(style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
+        }
+    }
 }
 
-/// A server that plays on this Mac, while it does: its name opens Music Assistant, where what
-/// plays is chosen. It's apart from where the Mac's sound goes, as both can play at once.
-private struct ServerPlaybackSection: View {
+/// ⥮, an up harpoon beside a down one, which SF Symbols doesn't have: in a 16 pt square, with
+/// the line of its arrows at 9 pt bold.
+private struct Harpoons: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addLines([CGPoint(x: 4, y: 7), CGPoint(x: 6.9, y: 4.1), CGPoint(x: 6.9, y: 11.9)])
+        path.addLines([CGPoint(x: 9.1, y: 4.1), CGPoint(x: 9.1, y: 11.9), CGPoint(x: 12, y: 9)])
+        return path.applying(CGAffineTransform(translationX: rect.minX, y: rect.minY)
+            .scaledBy(x: rect.width / 16, y: rect.height / 16))
+    }
+}
+
+/// Under the Mac's own output, while a server plays on it: who, linking to Music Assistant,
+/// where what plays is chosen, and in what format. The row's slider is its volume too; the
+/// server's mute is its own, so it's said, and undone, here.
+private struct ServerPlaybackCaption: View {
     let format: AudioFormatSpec
     let bridge: BridgeController
 
     var body: some View {
-        let server = bridge.sourceServerName
-        let page = bridge.musicAssistantPage("/")
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Playing on \(bridge.localName)")
-                .font(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(.secondary)
-            OutputRow(name: server,
-                      glyph: bridge.sourceServerIsMusicAssistant ? .asset("MusicAssistantIcon") : .symbol("server.rack"),
-                      row: SpeakerMenu.sourceRow(chosen: true, connection: .connected), volume: volume,
-                      format: BridgeController.StreamFormat.label(of: format),
-                      nameLabel: page == nil ? "\(server) plays on \(bridge.localName)" : "Open \(server)",
-                      onName: { if let page { NSWorkspace.shared.open(page) } })
+        HStack(spacing: 4) {
+            Image(systemName: bridge.sourceStatus.playerMuted ? "speaker.slash.fill" : "arrow.down")
+                .accessibilityHidden(true)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+            if bridge.sourceStatus.playerMuted {
+                Button("Unmute") { bridge.unmuteServerPlayback() }
+                    .buttonStyle(.link)
+            }
         }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, destinationIndent)
+        .padding(.bottom, 6)
     }
 
-    private var volume: Binding<Double>? {
-        guard let volume = bridge.serverPlaybackVolume else { return nil }
-        return Binding(get: { Double(volume) }, set: { bridge.setServerPlaybackVolume(Int($0.rounded())) })
+    private var text: AttributedString {
+        var name = AttributedString(bridge.sourceServerName)
+        name.link = bridge.musicAssistantPage("/")
+        let state = bridge.sourceStatus.playerMuted ? " is muted here"
+            : " plays here · \(BridgeController.StreamFormat.label(of: format))"
+        return name + AttributedString(state)
     }
 }
 
@@ -493,6 +530,9 @@ private struct PlayerRow: View {
                           case nil: break
                           }
                       })
+            if player.isLocal, let format = bridge.sourceStatus.playingFormat {
+                ServerPlaybackCaption(format: format, bridge: bridge)
+            }
             if let phase = tokenPhase {
                 // One view from looking to paired, so the camera stays on throughout.
                 TokenCaption(speaker: player.name, locations: tokenLocations, phase: phase,
@@ -517,8 +557,13 @@ private struct PlayerRow: View {
         return pairing.progress == .paired ? .paired : .pairing
     }
 
-    /// The slider, while it plays and its volume can be set.
+    /// The slider, while it plays and its volume can be set: the Mac's own output also while
+    /// only a server plays on it.
     private var volume: Binding<Double>? {
+        if player.isLocal, bridge.sourceStatus.playing, let volume = bridge.localVolume {
+            return Binding(get: { Double(volume) },
+                           set: { bridge.setPlayerVolume(player.instanceName, Int($0.rounded())) })
+        }
         guard player.isActive, let status = player.status, status.connection == .connected,
               status.canSetVolume, let volume = status.volume else { return nil }
         return Binding(get: { Double(volume) },
