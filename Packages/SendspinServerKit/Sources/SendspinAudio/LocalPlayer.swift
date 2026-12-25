@@ -6,14 +6,15 @@ import SendspinServerKit
 /// Plays the group's audio on one of this Mac's own outputs, such as its speakers, in sync
 /// with the Sendspin speakers: each frame is heard at its play time.
 ///
-/// The server clock is host time, and so are CoreAudio's output timestamps, so there's no
-/// clock to synchronize. What's left is the output's latency, which is added to each render
+/// The group's server clock is host time, and so are CoreAudio's output timestamps, so there's no
+/// clock to synchronize. For another server's audio (`PlayerOutput`) the output timestamps are
+/// converted to that server's clock, so `PlayoutBuffer` follows its drift too. What's left is the output's latency, which is added to each render
 /// timestamp as apps add it for lip sync, and the drift of the output's own clock, which
 /// `PlayoutBuffer` follows. The audio is converted to the output's rate when they differ.
 ///
 /// The output runs only while the group plays. Its volume is the device's own; mute is applied
 /// here, so the device is left as the user set it.
-public final class LocalPlayer: GroupOutput, @unchecked Sendable {
+public final class LocalPlayer: PlayerOutput, @unchecked Sendable {
     public let device: AudioDevice
 
     private let queue = DispatchQueue(label: "sendspin.local-player", qos: .userInteractive)
@@ -24,6 +25,8 @@ public final class LocalPlayer: GroupOutput, @unchecked Sendable {
     private var latencyUs: Double
     private var muted = false
     private var wantsOutput = false
+    /// The clock of `play`'s timestamps; nil for host time.
+    private var remoteClock: RemoteClock?
 
     // `play` and `stop` only: the group calls them one at a time.
     private var resampler: Resampler?
@@ -92,6 +95,10 @@ public final class LocalPlayer: GroupOutput, @unchecked Sendable {
             rateObservation = nil
             disposeUnit()
         }
+    }
+
+    public func follow(_ clock: RemoteClock) {
+        lock.withLock { remoteClock = clock }
     }
 
     // MARK: GroupOutput
@@ -265,7 +272,9 @@ public final class LocalPlayer: GroupOutput, @unchecked Sendable {
         if timestamp.mFlags.contains(.hostTimeValid) {
             let hostUs = Double(ServerClock.micros(fromHostTime: timestamp.mHostTime))
             target = lock.withLock {
-                playout.render(into: samples, frames: frames, outputUs: hostUs + latencyUs)
+                let heardUs = hostUs + latencyUs
+                let outputUs = remoteClock.map { Double($0.serverTime(hostUs: Int64(heardUs))) } ?? heardUs
+                playout.render(into: samples, frames: frames, outputUs: outputUs)
                 return muted ? 0 : 1
             }
         } else {

@@ -1,7 +1,7 @@
 import Foundation
 
-// The messages of this Mac's client side: a Sendspin client with the `source@v1` role
-// (messaging.md, pairing.md, roles/source/v1.md). Decoders ignore unknown fields.
+// The messages of this Mac's client side: a Sendspin client with the `source@v1` and `player@v1`
+// roles (messaging.md, pairing.md, roles/source/v1.md, roles/player/v1.md). Decoders ignore unknown fields.
 
 // MARK: - Handshake (cleartext)
 
@@ -91,7 +91,52 @@ struct ServerCommandReceived: Decodable {
         var command: String
     }
 
+    struct Player: Decodable {
+        var command: String
+        var volume: Int?
+        var mute: Bool?
+    }
+
     var source: Source?
+    var player: Player?
+}
+
+struct StreamStartReceived: Decodable {
+    struct Player: Decodable {
+        var codec: String
+        var channels: Int
+        var sampleRate: Int
+        var bitDepth: Int
+        var codecHeader: String?
+
+        enum CodingKeys: String, CodingKey {
+            case codec, channels
+            case sampleRate = "sample_rate"
+            case bitDepth = "bit_depth"
+            case codecHeader = "codec_header"
+        }
+
+        var format: SourceFormat {
+            SourceFormat(codec: codec, channels: channels, sampleRate: sampleRate, bitDepth: bitDepth,
+                         codecHeader: codecHeader.flatMap { Data(base64Encoded: $0) })
+        }
+    }
+
+    var player: Player?
+}
+
+/// stream/clear and stream/end: the roles they're for, all of them when it lists none.
+struct StreamRolesReceived: Decodable {
+    var roles: [String]?
+    /// stream/clear only: clear what's due from then on.
+    var fromTimestamp: Int64?
+
+    var includesPlayer: Bool { roles?.contains("player") ?? true }
+
+    enum CodingKeys: String, CodingKey {
+        case roles
+        case fromTimestamp = "from_timestamp"
+    }
 }
 
 struct PairAbortMessage: Codable {
@@ -142,6 +187,31 @@ struct ClientHelloMessage: Encodable {
         var features = Features()
     }
 
+    struct PlayerSupport: Encodable {
+        struct Format: Encodable {
+            var codec: String
+            var channels: Int
+            var sampleRate: Int
+            var bitDepth: Int
+
+            enum CodingKeys: String, CodingKey {
+                case codec, channels
+                case sampleRate = "sample_rate"
+                case bitDepth = "bit_depth"
+            }
+        }
+
+        var supportedFormats = PlayerStream.supportedFormats.map {
+            Format(codec: $0.codec, channels: $0.channels, sampleRate: $0.sampleRate, bitDepth: $0.bitDepth)
+        }
+        var bufferCapacity = PlayerStream.bufferCapacity
+
+        enum CodingKeys: String, CodingKey {
+            case supportedFormats = "supported_formats"
+            case bufferCapacity = "buffer_capacity"
+        }
+    }
+
     /// The pairing PSK: every client implements it, for automated pairing between systems.
     /// No `locations`: the app shows the token nowhere (implementation guide).
     struct PairMethodDescriptor: Encodable {}
@@ -173,7 +243,8 @@ struct ClientHelloMessage: Encodable {
 
     var name: String
     var deviceInfo: DeviceInfoMessage
-    var supportedRoles = ["source@v1"]
+    var supportedRoles = ["player@v1", "source@v1"]
+    var playerSupport = PlayerSupport()
     var sourceSupport = SourceSupport()
     var supportedPairMethods = PairMethods()
     var unpairedAccess = UnpairedAccess(enabled: false)
@@ -182,6 +253,7 @@ struct ClientHelloMessage: Encodable {
         case name
         case deviceInfo = "device_info"
         case supportedRoles = "supported_roles"
+        case playerSupport = "player@v1_support"
         case sourceSupport = "source@v1_support"
         case supportedPairMethods = "supported_pair_methods"
         case unpairedAccess = "unpaired_access"
@@ -208,14 +280,33 @@ struct ClientTimeMessage: Encodable {
     }
 }
 
-struct ClientStateMessage: Encodable {
-    struct Source: Encodable {
+struct ClientStateMessage: Encodable, Equatable {
+    struct Source: Encodable, Equatable {
         /// "present" or "absent" (line sensing).
         var signal: String
     }
 
+    struct Player: Encodable, Equatable {
+        /// Absent when the output has no volume of its own to set.
+        var volume: Int?
+        var muted: Bool
+        var outputDelayMs = 0
+        var requiredLeadTimeMs: Int
+        var minBufferMs: Int
+        var supportedCommands: [String]
+
+        enum CodingKeys: String, CodingKey {
+            case volume, muted
+            case outputDelayMs = "output_delay_ms"
+            case requiredLeadTimeMs = "required_lead_time_ms"
+            case minBufferMs = "min_buffer_ms"
+            case supportedCommands = "supported_commands"
+        }
+    }
+
     var available: Bool
     var source: Source?
+    var player: Player?
 }
 
 struct ClientStreamStartMessage: Encodable {

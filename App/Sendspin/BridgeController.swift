@@ -295,6 +295,8 @@ final class BridgeController {
     private var localDevice: LocalOutput?
     /// Plays on it while it's ticked, in sync with the Sendspin speakers.
     private var localPlayer: LocalPlayer?
+    /// Plays a server's audio on it, such as Music Assistant's: this Mac as its player.
+    private var serverPlayer: LocalPlayer?
     /// The output a `LocalPlayer` is being made for: making one reads the device.
     private var startingLocalPlayer: AudioDevice?
     private var localObservations: [PropertyObservation] = []
@@ -762,7 +764,26 @@ final class BridgeController {
             }
         }
         reconcileLocal()
+        updateServerPlayer()
         updateCapture()
+    }
+
+    /// A server's audio always plays on the Mac's own output, whichever output the Mac's sound
+    /// goes to: never on the Sendspin device, which would send it out again.
+    private func updateServerPlayer() {
+        let device = localDevice?.device
+        Task {
+            let player = await coreAudio.run { device.map { LocalPlayer(device: $0) } }
+            // The output may have changed meanwhile.
+            guard localDevice?.device == device else {
+                Task.detached { player?.shutdown() }
+                return
+            }
+            let old = serverPlayer
+            serverPlayer = player
+            await source.setPlayerOutput(player)
+            Task.detached { old?.shutdown() }
+        }
     }
 
     private func localVolumeChanged() {
@@ -809,7 +830,12 @@ final class BridgeController {
     }
 
     /// The device's own volume, 0…100: the slider in its row.
-    private var localVolume: Int?
+    private var localVolume: Int? {
+        didSet {
+            guard localVolume != oldValue else { return }
+            Task { [source, localVolume] in await source.setPlayerVolume(localVolume) }
+        }
+    }
 
     /// Its status in the list: always connected, with the device's own volume. Only while
     /// it's ticked does it count in the group (its volume, whether a speaker is connected).
@@ -936,9 +962,12 @@ final class BridgeController {
 
     // MARK: Servers
 
-    /// Advertise this Mac as a Sendspin source: a server (Music Assistant) finds it, and once
-    /// paired (with the token from Settings) can play its audio anywhere.
+    /// Advertise this Mac as a Sendspin source and player: a server (Music Assistant) finds it,
+    /// and once paired can play its audio anywhere, and play on it.
     private func startSource() {
+        Task { [weak self, source] in
+            for await volume in source.volumeCommands { self?.setPlayerVolume(Self.localKey, volume) }
+        }
         let source = source
         let sending = chosenDestination == .server
         Task { [weak self] in

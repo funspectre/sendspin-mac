@@ -37,6 +37,13 @@ Scenarios:
     no-codecs                The same with no codecs listed: the client sends no
                              client-stream/start, as a source MUST announce only a listed codec
                              (roles/source/v1.md).
+    player-commands          Paired, the client reports itself as a player; a mute is applied and
+                             reported, and a command it doesn't offer (volume, as this run has
+                             no output) is ignored (roles/player/v1.md, server/command).
+    player-stream            A listed format plays, audio before its stream/start is discarded,
+                             and a stream/end leaves the connection open.
+    player-bad-format        A stream/start in a format the client didn't list: it closes.
+    player-short-chunk       An audio chunk too short for its header: it closes.
     abandoned-rounds-count   20 pairing attempts, each cancelled once its code is shown: every
                              round begun counts, so the next attempt is held back with
                              client/pair-pending (pairing.md, Rounds). Then a second server's
@@ -53,6 +60,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import sys
 import tempfile
 import time
@@ -402,6 +410,81 @@ async def no_codecs(bridge: Bridge):
     raise Failure(f"client-stream/start with {start['source']['codec']}, a codec the server didn't list")
 
 
+async def paired_player(bridge: Bridge) -> tuple[Server, dict]:
+    """Pair by token and activate the player role; the server, and the player's first state."""
+    server = Server("Player Server")
+    await server.connect(bridge.url)
+    await server.hello()
+    await server.activate([])
+    await converged(server)
+    await server.pair_by_token(bridge.token)
+    await server.send("server/activate", {"activities": ["playback"], "active_roles": ["player@v1"]})
+    state = await server.expect("client/state", 10)
+    if state.get("available") is not True or "player" not in state or "source" in state:
+        raise Failure(f"not an available player's state: {state}")
+    return server, state["player"]
+
+
+def stream_start(**changes) -> dict:
+    player = {"codec": "pcm", "channels": 2, "sample_rate": 48000, "bit_depth": 16} | changes
+    return {"server_transmitted": now_us(), "player": player}
+
+
+async def send_audio(server: Server):
+    """20 ms of silence, due in half a second."""
+    await server.enc.send_bytes(b"\x04" + struct.pack(">qI", now_us() + 500_000, 500_000) + bytes(960 * 4))
+
+
+async def expect_closed(server: Server, why: str):
+    try:
+        await asyncio.wait_for(server.closed.wait(), 3)
+    except asyncio.TimeoutError:
+        raise Failure(f"the client kept the connection after {why}") from None
+    await server.close()
+
+
+async def player_commands(bridge: Bridge):
+    server, player = await paired_player(bridge)
+    if player["supported_commands"] != ["mute"] or player["muted"] is not False:
+        raise Failure(f"expected an unmuted player that offers mute only: {player}")
+    await server.send("server/command", {"player": {"command": "volume", "volume": 10}})
+    await server.send("server/command", {"player": {"command": "mute", "mute": True}})
+    state = await server.expect("client/state", 3)
+    if state["player"]["muted"] is not True or "volume" in state["player"]:
+        raise Failure(f"expected a muted player without a volume: {state}")
+    await server.close()
+
+
+async def player_stream(bridge: Bridge):
+    server, _ = await paired_player(bridge)
+    await send_audio(server)
+    await server.send("stream/start", stream_start())
+    await send_audio(server)
+    await asyncio.sleep(0.3)
+    if not any("plays on this Mac: pcm 48000 Hz 16-bit" in line for line in bridge.lines):
+        raise Failure("the stream didn't start")
+    await server.send("stream/end", {})
+    await asyncio.sleep(0.3)
+    if not any("stream ended (ended by the server)" in line for line in bridge.lines):
+        raise Failure("the stream didn't end")
+    if server.closed.is_set():
+        raise Failure("the client closed the connection")
+    await server.close()
+
+
+async def player_bad_format(bridge: Bridge):
+    server, _ = await paired_player(bridge)
+    await server.send("stream/start", stream_start(sample_rate=22050))
+    await expect_closed(server, "a format it didn't list")
+
+
+async def player_short_chunk(bridge: Bridge):
+    server, _ = await paired_player(bridge)
+    await server.send("stream/start", stream_start())
+    await server.enc.send_bytes(b"\x04" + bytes(11))
+    await expect_closed(server, "a 12-byte audio chunk")
+
+
 async def abandoned_rounds_count(bridge: Bridge):
     server = Server("Patient Server")
     await server.connect(bridge.url)
@@ -449,7 +532,9 @@ async def abandoned_rounds_count(bridge: Bridge):
 SCENARIOS = {"rehandshake-bad-method": rehandshake_bad_method, "admission-race": admission_race,
              "time-waits-for-reply": time_waits_for_reply, "unanswered-time-closes": unanswered_time_closes,
              "malformed-psk-id": malformed_psk_id, "source-start-streams": source_start_streams,
-             "no-codecs": no_codecs, "abandoned-rounds-count": abandoned_rounds_count}
+             "no-codecs": no_codecs, "player-commands": player_commands, "player-stream": player_stream,
+             "player-bad-format": player_bad_format, "player-short-chunk": player_short_chunk,
+             "abandoned-rounds-count": abandoned_rounds_count}
 
 
 async def main() -> int:

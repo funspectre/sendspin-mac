@@ -1,6 +1,7 @@
 import Foundation
 
-/// What the app shows about this Mac as a source for a Sendspin server such as Music Assistant.
+/// What the app shows about this Mac as a source and a player for a Sendspin server such as
+/// Music Assistant.
 public struct SourceStatus: Sendable, Equatable {
     /// The server holding this Mac's connection, if any.
     public var serverName: String?
@@ -12,6 +13,8 @@ public struct SourceStatus: Sendable, Equatable {
     public var pairedServerNames: [String] = []
     /// The server is receiving the Mac's audio.
     public var streaming = false
+    /// The server plays on this Mac.
+    public var playing = false
     /// The server asked for the Mac's audio (`start`), and the stream opens with the next
     /// captured block: capture must run (roles/source/v1.md, Source command semantics).
     public var startRequested = false
@@ -27,12 +30,16 @@ public struct SourceStatus: Sendable, Equatable {
     public init() {}
 }
 
-/// This Mac as a Sendspin client with the `source@v1` role: Music Assistant and other servers
-/// find it over mDNS (`_sendspin._tcp`), connect, pair with its pairing token, and play its
-/// audio wherever they like (roles/source/v1.md). It holds one admitted connection at a time,
+/// This Mac as a Sendspin client with the `source@v1` and `player@v1` roles: Music Assistant and
+/// other servers find it over mDNS (`_sendspin._tcp`), connect, pair with its pairing token, play
+/// its audio wherever they like (roles/source/v1.md), and play theirs on it
+/// (roles/player/v1.md). It holds one admitted connection at a time,
 /// by the spec's priority rules (connection.md, Multiple servers).
 public actor SourceClient {
     public nonisolated let statusUpdates: AsyncStream<SourceStatus>
+    /// Volumes (0…100) a server set for this Mac as its player. Apply them to the output, and
+    /// report what became of them with `setPlayerVolume`.
+    public nonisolated let volumeCommands: AsyncStream<Int>
     var currentStatus: SourceStatus { status }
     /// What the operator pastes into the server to pair. The pairing PSK never changes, so
     /// neither does this.
@@ -43,6 +50,7 @@ public actor SourceClient {
     private let name: String
     private let softwareVersion: String
     private let statusContinuation: AsyncStream<SourceStatus>.Continuation
+    private let volumeContinuation: AsyncStream<Int>.Continuation
     private var status = SourceStatus() {
         didSet { if status != oldValue { statusContinuation.yield(status) } }
     }
@@ -54,6 +62,9 @@ public actor SourceClient {
     private var admittedState = SourceSession.State()
     private var available = false
     private var sending = true
+    private var playerOutput: (any PlayerOutput)?
+    private var playerVolume: Int?
+    private var playerMuted = false
     /// Dynamic pairing code rounds since the last verified server_kc, across servers. At the
     /// limit, attempts wait until the app starts anew (pairing.md, Rounds).
     private static let codeRoundLimit = 20
@@ -68,6 +79,7 @@ public actor SourceClient {
         self.save = save
         pairingToken = credentials.pairingToken
         (statusUpdates, statusContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+        (volumeCommands, volumeContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         var initial = SourceStatus()
         initial.hasPairing = !credentials.records.isEmpty
         initial.pairedServerNames = credentials.records.compactMap(\.serverName)
@@ -122,6 +134,29 @@ public actor SourceClient {
         for session in sessions.values { await session.setSending(sending) }
     }
 
+    /// Where a server's audio plays; nil discards it.
+    public func setPlayerOutput(_ output: (any PlayerOutput)?) async {
+        output?.isMuted = playerMuted
+        playerOutput = output
+        for session in sessions.values { await session.setPlayerOutput(output) }
+    }
+
+    /// The output's volume (0…100) now; nil when it has none to set.
+    public func setPlayerVolume(_ volume: Int?) async {
+        playerVolume = volume
+        for session in sessions.values { await session.setPlayerVolume(volume) }
+    }
+
+    func commandVolume(_ volume: Int) {
+        volumeContinuation.yield(volume)
+    }
+
+    func commandMute(_ muted: Bool) async {
+        playerMuted = muted
+        playerOutput?.isMuted = muted
+        for session in sessions.values { await session.setPlayerMuted(muted) }
+    }
+
     /// One captured block of the Mac's audio, `captureTimeUs` on this Mac's clock.
     public func deliver(_ pcm: PCMBuffer, captureTimeUs: Int64, bitDepth: Int) async {
         guard let admitted, admittedState.sourceActive else { return }
@@ -174,7 +209,8 @@ public actor SourceClient {
 
     private func accept(_ connection: IncomingConnection) {
         let session = SourceSession(client: self, connection: connection, credentials: credentials, name: name,
-                                    softwareVersion: softwareVersion, available: available, sending: sending)
+                                    softwareVersion: softwareVersion, available: available, sending: sending,
+                                    playerOutput: playerOutput, playerVolume: playerVolume, playerMuted: playerMuted)
         sessions[session.id] = session
         Task { await session.run() }
     }
@@ -295,6 +331,7 @@ public actor SourceClient {
         status.serverName = admitted == nil ? nil : (admittedState.serverName ?? "Sendspin server")
         status.paired = admittedState.paired
         status.streaming = admittedState.streaming
+        status.playing = admittedState.playing
         status.startRequested = admittedState.startAuthorized
         status.pairingCode = admittedState.pairingCode
         status.hasPairing = !credentials.records.isEmpty

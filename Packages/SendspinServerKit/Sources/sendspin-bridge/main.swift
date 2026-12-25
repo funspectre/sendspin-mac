@@ -9,7 +9,7 @@ let usage = """
            sendspin-bridge --measure-latency | --check-loopback | --check-rate-switch
            sendspin-bridge --cycle-formats RATE/BITS,... [--every S] <player>...
            sendspin-bridge --measure-sync [--mic NAME]
-           sendspin-bridge --source [--tone] [--device NAME]
+           sendspin-bridge --source [--tone] [--device NAME] [--local NAME]
 
     Stream audio from an input device (default: the Sendspin device) to Sendspin players.
     A player is an mDNS instance name (or substring) or a ws:// URL.
@@ -25,7 +25,8 @@ let usage = """
       --every S         seconds per format for --cycle-formats (default: 3)
       --source          be a Sendspin source instead (source@v1 client): advertise as
                         _sendspin._tcp, print the pairing token for Music Assistant, and
-                        stream the audio to the server that pairs and asks for it
+                        stream the audio to the server that pairs and asks for it. It's a
+                        player too: with --local, the server's audio plays on that output
       --measure-sync    measure lip sync acoustically: play chirps into the Sendspin device
                         (the app must be streaming to the speakers) and listen with a mic
       --mic NAME        microphone for --measure-sync (default: the default input)
@@ -538,13 +539,30 @@ func runSource(_ options: Options) async {
     let (credentials, save) = loadSourceCredentials()
     let client = SourceClient(name: options.name, softwareVersion: "sendspin-bridge", credentials: credentials, save: save)
     print("Pairing token: \(client.pairingToken)")
+    var localPlayer: LocalPlayer?
+    if let local = options.local {
+        do {
+            let device = try AudioDevice.output(matching: local)
+            localPlayer = LocalPlayer(device: device)
+            await client.setPlayerVolume(device.mainVolume.map { Int(($0 * 100).rounded()) })
+        } catch {
+            fail("\(error)")
+        }
+        await client.setPlayerOutput(localPlayer)
+    }
+    let volumeTask = Task { [localPlayer] in
+        for await volume in client.volumeCommands {
+            localPlayer?.device.mainVolume = Float32(volume) / 100
+            await client.setPlayerVolume(volume)
+        }
+    }
     await client.start(advertise: options.advertise)
     await client.setAvailable(true)
     let statusTask = Task {
         var shownCode: String?
         for await status in client.statusUpdates {
             Log.info("Source: \(status.serverName.map { "\($0), \(status.paired ? "paired" : "not paired")" } ?? "no server")"
-                + (status.streaming ? ", streaming" : "") + (status.advertisedName.map { " (advertised as \($0))" } ?? ""))
+                + (status.streaming ? ", streaming" : "") + (status.playing ? ", playing" : "") + (status.advertisedName.map { " (advertised as \($0))" } ?? ""))
             // The terminal is this tool's display for the dynamic pairing code.
             if status.pairingCode != shownCode {
                 shownCode = status.pairingCode
@@ -561,8 +579,10 @@ func runSource(_ options: Options) async {
     Log.info("Shutting down")
     pump.cancel()
     statusTask.cancel()
+    volumeTask.cancel()
     stopCapture()
     await client.stop()
+    localPlayer?.shutdown()
     try? await Task.sleep(for: .milliseconds(200))
 }
 

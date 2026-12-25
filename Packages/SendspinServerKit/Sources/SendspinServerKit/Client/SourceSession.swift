@@ -1,10 +1,11 @@
 import CryptoKit
 import Foundation
 
-/// One server's connection to this Mac as a Sendspin client with the `source@v1` role: a
-/// server-initiated connection (Music Assistant dials us). It runs the Noise handshake as
+/// One server's connection to this Mac as a Sendspin client with the `source@v1` and `player@v1`
+/// roles: a server-initiated connection (Music Assistant dials us). It runs the Noise handshake as
 /// responder, keeps the clock in sync, pairs with the pairing token or a pairing code shown
-/// on this Mac, and streams the Mac's audio while the server asks for it (roles/source/v1.md).
+/// on this Mac, streams the Mac's audio while the server asks for it (roles/source/v1.md), and
+/// plays the server's audio on the Mac (roles/player/v1.md).
 actor SourceSession {
     /// Which PSK keyed the session (connection.md, Pre-Shared Key).
     enum PSKCategory: String {
@@ -19,6 +20,9 @@ actor SourceSession {
         var activities: [String] = []
         var sourceActive = false
         var streaming = false
+        var playerActive = false
+        /// The server's stream plays on this Mac.
+        var playing = false
         /// The server's `start` is held, waiting for audio to open the stream with.
         var startAuthorized = false
         /// A pairing attempt runs, from client/pair-init until success or abort: it's never
@@ -96,8 +100,16 @@ actor SourceSession {
     private var droppedChunks = 0
     private var warnedNoCodec = false
 
+    // Player state.
+    private var playerOutput: (any PlayerOutput)?
+    private var playerVolume: Int?
+    private var playerMuted: Bool
+    private var playerStream: PlayerStream?
+    private var playback: Task<Void, Never>?
+
     init(client: SourceClient, connection: IncomingConnection, credentials: SourceCredentials,
-         name: String, softwareVersion: String, available: Bool, sending: Bool) {
+         name: String, softwareVersion: String, available: Bool, sending: Bool,
+         playerOutput: (any PlayerOutput)?, playerVolume: Int?, playerMuted: Bool) {
         self.client = client
         socket = connection.socket
         identity = credentials.identity
@@ -105,6 +117,9 @@ actor SourceSession {
         self.softwareVersion = softwareVersion
         self.available = available
         self.sending = sending
+        self.playerOutput = playerOutput
+        self.playerVolume = playerVolume
+        self.playerMuted = playerMuted
     }
 
     // MARK: Connection
@@ -122,6 +137,7 @@ actor SourceSession {
         pairingTimeout?.cancel()
         timeReply?.resume(returning: nil)
         timeReply = nil
+        endPlayback(reason: "disconnected")
         socket.close()
         await client.sessionEnded(self)
     }
@@ -181,6 +197,10 @@ actor SourceSession {
                 throw SessionError.handshake("cleartext message after the handshake")
             }
             guard let message = try channel?.open(ciphertext) else { continue }
+            if message.type == PlayerAudioChunk.messageType {
+                try receivePlayerAudio(message.payload)
+                continue
+            }
             guard message.type == SecureChannel.jsonType else { continue }
             if try await handle(message.payload, receivedAtUs: receivedAtUs) { return }
             if activated {
@@ -262,8 +282,21 @@ actor SourceSession {
             timeReply?.resume(returning: (try MessageCoding.payload(ServerTimeReceived.self, from: data), receivedAtUs))
             timeReply = nil
         case "server/command":
-            if let command = try MessageCoding.payload(ServerCommandReceived.self, from: data).source?.command {
-                handleSourceCommand(command)
+            let commands = try MessageCoding.payload(ServerCommandReceived.self, from: data)
+            if let command = commands.source?.command { handleSourceCommand(command) }
+            if let command = commands.player { await handlePlayerCommand(command) }
+        case "stream/start":
+            // Left unread without the role or playback (messaging.md, stream/start).
+            guard canPlay else { break }
+            if let player = try MessageCoding.payload(StreamStartReceived.self, from: data).player {
+                try startPlayback(player.format)
+            }
+        case "stream/clear":
+            let clear = try MessageCoding.payload(StreamRolesReceived.self, from: data)
+            if clear.includesPlayer { clearPlayback(fromUs: clear.fromTimestamp) }
+        case "stream/end":
+            if try MessageCoding.payload(StreamRolesReceived.self, from: data).includesPlayer {
+                endPlayback(reason: "ended by the server")
             }
         case "server/pair-init":
             try await beginCodeRound(MessageCoding.payload(ServerPairInitReceived.self, from: data))
@@ -289,7 +322,7 @@ actor SourceSession {
             sendMessage("client/goodbye", ClientGoodbyeMessage(reason: "unpaired"))
             return true
         default:
-            break  // group/update, server/state and anything newer: nothing for a source.
+            break  // group/update, server/state and anything newer: nothing for our roles.
         }
         return false
     }
@@ -365,13 +398,16 @@ actor SourceSession {
         activated = true
         state.activities = activate.activities
 
-        // Roles: only `source@v1` is ours; anything else listed is ignored.
-        let wasActive = state.sourceActive
+        // Roles: only `source@v1` and `player@v1` are ours; anything else listed is ignored.
+        let wasActive = state.sourceActive, wasPlayer = state.playerActive
         activeRoles = roles
         state.sourceActive = roles.contains("source@v1")
         if wasActive && !state.sourceActive { endStream(reason: "source role removed") }
-        if !state.sourceActive { lastSentState = nil }
-        if state.sourceActive && !wasActive { sendState(force: true) } else { sendState() }
+        state.playerActive = roles.contains("player@v1")
+        if !canPlay { endPlayback(reason: "playback deactivated") }
+        if !state.sourceActive && !state.playerActive { lastSentState = nil }
+        let added = state.sourceActive && !wasActive || state.playerActive && !wasPlayer
+        sendState(force: added)
         if activities.contains("playback"), let serverID = state.serverID {
             await client.recordPlayback(serverID: serverID)
         }
@@ -636,6 +672,7 @@ actor SourceSession {
         let wasConverged = converged
         // As measured: the filter discards a max_error of 0 or less (messaging.md, Time filter update).
         filter.update(measurement: best.measurement, maxError: best.maxError, timeAdded: best.at)
+        if playerStream != nil { playerOutput?.follow(RemoteClock(filter)) }
         if converged && !wasConverged {
             Log.info("Source: clock in sync with \(state.serverName ?? "server") (±\(Int(filter.error)) µs)")
             sendState(force: true)
@@ -649,19 +686,124 @@ actor SourceSession {
         timeReply = nil
     }
 
-    // MARK: Source
-
-    /// Report availability and signal once the clock is in sync (only then may a source be
-    /// available), and whenever they change.
+    /// Report availability and each active role's state once the clock is in sync (only then
+    /// may the client be available), and whenever they change.
     private func sendState(force: Bool = false) {
-        guard state.sourceActive, converged, !rehandshaking else { return }
-        let message = ClientStateMessage(available: available,
-                                         source: .init(signal: signalPresent ? "present" : "absent"))
-        guard force || message.available != lastSentState?.available
-            || message.source?.signal != lastSentState?.source?.signal else { return }
+        guard state.sourceActive || state.playerActive, converged, !rehandshaking else { return }
+        let message = ClientStateMessage(
+            available: available,
+            source: state.sourceActive ? .init(signal: signalPresent ? "present" : "absent") : nil,
+            player: state.playerActive ? playerState : nil)
+        guard force || message != lastSentState else { return }
         lastSentState = message
         sendMessage("client/state", message)
     }
+
+    // MARK: Player
+
+    /// Audio goes to the output this long before its lead: it has to outlast hiccups here, and
+    /// stay below the lead we ask for, so a stream/clear from a time on never comes too late.
+    private static let handOutAheadMs = 250
+    /// Covers Wi-Fi jitter; on top of the output's own lead.
+    private static let networkBufferMs = 400
+
+    private var canPlay: Bool { state.playerActive && state.activities.contains("playback") }
+
+    private var playerState: ClientStateMessage.Player {
+        let lead = min(5_000, (playerOutput?.requiredLeadMs ?? 100) + Self.networkBufferMs)
+        return .init(volume: playerVolume, muted: playerMuted, requiredLeadTimeMs: lead, minBufferMs: lead,
+                     supportedCommands: playerVolume == nil ? ["mute"] : ["volume", "mute"])
+    }
+
+    func setPlayerOutput(_ output: (any PlayerOutput)?) {
+        if playerStream != nil {
+            playerOutput?.stop()
+            output?.follow(RemoteClock(filter))
+        }
+        playerOutput = output
+        sendState()
+    }
+
+    func setPlayerVolume(_ volume: Int?) {
+        playerVolume = volume
+        sendState()
+    }
+
+    func setPlayerMuted(_ muted: Bool) {
+        playerMuted = muted
+        sendState()
+    }
+
+    private func handlePlayerCommand(_ command: ServerCommandReceived.Player) async {
+        // Only what our latest state offered (roles/player/v1.md, server/command).
+        guard state.playerActive, lastSentState?.player?.supportedCommands.contains(command.command) == true
+        else { return }
+        switch command.command {
+        case "volume":
+            if let volume = command.volume { await client.commandVolume(min(100, max(0, volume))) }
+        case "mute":
+            if let mute = command.mute { await client.commandMute(mute) }
+        default:
+            break
+        }
+    }
+
+    /// stream/start: opens the stream, or changes the format of the open one.
+    private func startPlayback(_ format: SourceFormat) throws {
+        if playerStream != nil {
+            guard playerStream!.change(to: format) else { throw SessionError.protocolViolation("format we didn't list") }
+            return
+        }
+        guard let stream = PlayerStream(format: format) else { throw SessionError.protocolViolation("format we didn't list") }
+        playerStream = stream
+        playerOutput?.follow(RemoteClock(filter))
+        state.playing = true
+        Task { await client.sessionChanged(self) }
+        playback = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.handOutAudio()
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        Log.info("Player: \(state.serverName ?? "server") plays on this Mac: \(format.codec) "
+            + "\(format.sampleRate) Hz \(format.bitDepth)-bit")
+    }
+
+    private func receivePlayerAudio(_ body: Data) throws {
+        guard state.playerActive else { return }
+        guard let chunk = PlayerAudioChunk.parse(body) else { throw SessionError.protocolViolation("audio chunk too short") }
+        guard playerStream != nil else { return }
+        playerStream!.receive(chunk.payload, timestampUs: chunk.timestampUs)
+        handOutAudio()
+    }
+
+    private func handOutAudio() {
+        guard playerStream != nil else { return }
+        let nowUs = filter.serverTime(fromClient: ServerClock.nowMicros())
+        let aheadMs = (playerOutput?.requiredLeadMs ?? 100) + Self.handOutAheadMs
+        for block in playerStream!.due(before: nowUs + Int64(aheadMs) * 1_000) {
+            playerOutput?.play(block.pcm, timestampUs: block.timestampUs)
+        }
+    }
+
+    private func clearPlayback(fromUs: Int64?) {
+        guard playerStream != nil else { return }
+        playerStream!.clear(fromUs: fromUs)
+        if fromUs == nil { playerOutput?.stop() }
+    }
+
+    private func endPlayback(reason: String) {
+        guard playerStream != nil else { return }
+        playback?.cancel()
+        playback = nil
+        playerStream = nil
+        playerOutput?.stop()
+        state.playing = false
+        Log.info("Player: stream ended (\(reason))")
+        Task { await client.sessionChanged(self) }
+    }
+
+    // MARK: Source
 
     func setAvailable(_ available: Bool) {
         guard available != self.available else { return }
@@ -770,6 +912,7 @@ actor SourceSession {
     /// Another server took over (`another_server`), or the app quits (`shutdown`).
     func close(goodbye reason: String) {
         closing = true
+        endPlayback(reason: reason)
         if state.activities.contains("pairing"), reason == "another_server" {
             sendMessage("pair/abort", PairAbortMessage(reason: "concurrent_attempt"))
         } else {
