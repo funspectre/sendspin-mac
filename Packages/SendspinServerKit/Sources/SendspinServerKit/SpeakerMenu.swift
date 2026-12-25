@@ -53,15 +53,15 @@ public enum SpeakerMenu {
         }
     }
 
-    /// How a row shows its state. One indicator per row: the check where the output is
-    /// groupable, the blue icon where it isn't.
+    /// How a row shows its state: the check, which can be clicked where the output is groupable.
+    /// Where it isn't, the icon is blue too while it plays.
     public struct Row: Equatable, Sendable {
         public enum Check: Equatable, Sendable {
-            /// Not groupable, or what plays isn't: nothing can join.
+            /// Not groupable and not playing, or what plays isn't groupable: nothing can join.
             case none
             /// Not in the group.
             case empty
-            /// In the group and playing.
+            /// Playing.
             case filled
             /// In the group, but it can't play now (gone, taken, refused).
             case grey
@@ -76,7 +76,7 @@ public enum SpeakerMenu {
         public var check: Check
         /// What clicking the check does; nil when it does nothing (all that plays).
         public var click: Click?
-        /// The icon turns blue while it plays: only where there's no check to say it.
+        /// The icon turns blue while it plays, as in the Sound menu: only where it isn't groupable.
         public var iconIsBlue: Bool
         /// A warning triangle before the status: something is wrong with it.
         public var showsWarning: Bool
@@ -88,7 +88,9 @@ public enum SpeakerMenu {
         let hasCheck = output.isGroupable && context.playsGroupable
         let problem = Problem(output)
         let check: Row.Check
-        if !hasCheck {
+        if !output.isGroupable {
+            check = output.plays ? .filled : .none
+        } else if !hasCheck {
             check = .none
         } else if !output.inGroup {
             check = .empty
@@ -122,8 +124,8 @@ public enum SpeakerMenu {
     /// It can play now, or will once connected: not gone, taken or refused.
     public static func canPlay(_ output: Output) -> Bool { Problem(output) == nil }
 
-    /// A source's row (roles/source): one plays at a time, so it has no check, and its icon is
-    /// blue while it's the one chosen, as a server's is. A source that needs pairing says so
+    /// A source's row (roles/source): one plays at a time, so only the one chosen has a check, to
+    /// see and not to click, and a blue icon, as a server has. A source that needs pairing says so
     /// before it's chosen too, as choosing it is what pairs it; anything else wrong shows once
     /// it's chosen.
     public static func sourceRow(chosen: Bool, connection: PlayerStatus.Connection?, isDiscovered: Bool = true) -> Row {
@@ -136,7 +138,8 @@ public enum SpeakerMenu {
         } else if chosen, connection == .connecting {
             status = "Connecting…"
         }
-        return Row(check: .none, click: nil, iconIsBlue: chosen && problem == nil,
+        let plays = chosen && problem == nil
+        return Row(check: plays && connection != .connecting ? .filled : .none, click: nil, iconIsBlue: plays,
                    showsWarning: chosen && problem?.isWarning == true || problem == .gone, status: status)
     }
 

@@ -38,9 +38,10 @@ These hold across the menu. A new state should follow them, or change them here 
    the dot at the top shows whether that goes through Sendspin, in the checks' colours: blue,
    with an up arrow, while it plays, grey while it's in use but nothing goes out, an empty ring while it isn't
    in use.
-8. **One indicator per row.** Where an output is groupable, the check on the right is the
+8. **The check says what plays.** Where an output is groupable, the check on the right is the
    group, as in Apple's AirPlay picker, and the icon only says what kind of device it is. Where
-   it isn't, there's no check, and the icon turns blue while it plays, as in the Sound menu.
+   it isn't, the icon turns blue while it plays, as in the Sound menu, with a check that can't be
+   clicked, so colour alone never says it.
 9. **Every output is groupable or not, and one rule follows from it.** Every Sendspin speaker
    and the Mac's own output are groupable, unless that's AirPlay; an AirPlay output and Music
    Assistant aren't. While something that isn't groupable plays, nothing can join it.
@@ -61,7 +62,7 @@ From top to bottom.
 | "Play [server] on", an output with its volume, and the same caption | A server plays on another output than the Mac's own, chosen for it. Below the server's row; also without the driver. |
 | The Sendspin speakers | Each speaker found or in the group. |
 | Looking for speakers… | No Sendspin speaker is found or in the group, and no server is connected or paired. Links to [which speakers work](https://www.sendspin-audio.com/#speakers). |
-| The server (Music Assistant or another) | A server is connected to this Mac as its source, or paired with it (`offersServer`). Named after the server; see below. Without a check: it plays on what it chooses and doesn't group with the speakers. |
+| The server (Music Assistant or another) | A server is connected to this Mac as its source, or paired with it (`offersServer`). Named after the server; see below. Its check only shows while it plays, and can't be clicked: it plays on what it chooses and doesn't group with the speakers. |
 
 ## Sendspin or direct follows what's chosen
 
@@ -144,7 +145,7 @@ other server shows its own name with a generic icon (`server.rack`), and its cap
 links.
 
 Its row follows the same rules as a speaker's (`SpeakerMenuTests`): it isn't groupable, so its
-icon turns blue while it plays, and "Unavailable", with its warning, while it's paired and
+icon turns blue while it plays, with a check, and "Unavailable", with its warning, while it's paired and
 not connected. The caption under it:
 
 | When | Caption |
@@ -183,7 +184,8 @@ screen, without window controls, in the menu's glass, that doesn't take focus fr
 typed. The code is on the clipboard at once: the digits lift and settle, and "Copied" fades in
 with a bouncing clipboard icon; clicking the digits copies it again. Close only dismisses the
 window (the pairing goes on, its code still in the menu). The window says "Paired with
-[server]" for a moment once it's done, or "Pairing ended".
+[server]" for a moment once it's done. If it didn't pair, it says so and how to try again, until
+you close it. With Reduce Motion, "Copied" only fades in.
 
 The pairing token is for automated pairing between systems, which a person never types, so
 the app doesn't show it anywhere (the implementation guide: "Keep automated pairing out of

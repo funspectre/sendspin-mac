@@ -85,18 +85,21 @@ public struct OutputRow: View {
                             .overlay(alignment: .leading) {
                                 if let shownFormat {
                                     Text(shownFormat)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.captionText)
                                         .lineLimit(1)
                                         .fixedSize()
                                 }
                             }
                             .onHover { hovering = $0 }
+                            // A long name is cut off.
+                            .help(name)
                         Spacer(minLength: deviceMenu == nil ? 8 : 0)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(nameLabel ?? "Play on \(name) only")
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
                 if let deviceMenu {
                     Menu { deviceMenu } label: {
                         Image(systemName: "chevron.up.chevron.down")
@@ -131,7 +134,13 @@ public struct OutputRow: View {
                     .onTapGesture(perform: onName)
             }
 
-            if row.check != .none {
+            if row.check != .none, row.click == nil {
+                // Nothing to click: for VoiceOver, the name says it's selected.
+                CheckMark(check: row.check)
+                    .frame(width: 30, height: 38, alignment: .trailing)
+                    .help(checkLabel)
+                    .accessibilityHidden(true)
+            } else if row.check != .none {
                 Button(action: onCheck) {
                     CheckMark(check: row.check)
                         // The row's full height and some room before it: easy to hit.
@@ -147,6 +156,9 @@ public struct OutputRow: View {
         .frame(height: 38)
     }
 
+    /// It plays, and its check is no button that says so.
+    private var isChosen: Bool { row.iconIsBlue || (row.check == .filled && row.click == nil) }
+
     private var checkLabel: String {
         switch (row.check, row.click) {
         case (.spinner, _): "Connecting to \(name); click to remove it"
@@ -157,7 +169,7 @@ public struct OutputRow: View {
     }
 }
 
-/// An output's round icon: blue while it plays where there's no check to say it
+/// An output's round icon: blue while it plays where it isn't groupable
 /// (`SpeakerMenu.Row.iconIsBlue`), as in the Sound menu.
 struct OutputIcon: View {
     let glyph: OutputGlyph
@@ -187,7 +199,7 @@ struct StatusLabel: View {
             }
             Text(text)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.captionText)
                 .lineLimit(1)
         }
         .fixedSize()
@@ -209,12 +221,12 @@ struct CheckMark: View {
                 ProgressView()
                     .controlSize(.small)
             case .filled, .grey:
-                Circle().fill(check == .grey ? Color.secondary.opacity(0.5) : Color.accentColor)
+                Circle().fill(check == .grey ? Color.idleMark : Color.accentColor)
                 Image(systemName: "checkmark")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.white)
             case .empty, .none:
-                Circle().strokeBorder(Color.secondary.opacity(0.6), lineWidth: 1.5)
+                Circle().strokeBorder(Color.secondary, lineWidth: 1.5)
             }
         }
         .frame(width: 22, height: 22)
@@ -228,5 +240,21 @@ extension Color {
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(srgbRed: 1, green: 0.62, blue: 0.04, alpha: 1)
             : NSColor(srgbRed: 0.76, green: 0.37, blue: 0, alpha: 1)
+    })
+
+    /// Small secondary text: the system's secondary colour has too little contrast for it in
+    /// light mode (3.95:1; it takes 4.5:1).
+    public static let captionText = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? .secondaryLabelColor
+            : NSColor(white: 0, alpha: 0.6)
+    })
+
+    /// The grey of a check or dot that's in but not doing anything: 3:1 or more against the menu,
+    /// and against the white check on it.
+    public static let idleMark = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.42)
+            : NSColor(white: 0, alpha: 0.5)
     })
 }

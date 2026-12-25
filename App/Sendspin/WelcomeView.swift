@@ -1,4 +1,5 @@
 import AppKit
+import SendspinMenuUI
 import SendspinServerKit
 import SwiftUI
 
@@ -23,7 +24,7 @@ struct WelcomeView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Welcome to Sendspin").font(.title2.bold())
                 Text("Play your Mac's sound on Sendspin speakers, in sync.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.captionText)
             }
 
             if needsMove {
@@ -54,7 +55,7 @@ struct WelcomeView: View {
                     Image("MenuBarIcon")
                 }
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.captionText)
                 Spacer()
                 Toggle("Open at login", isOn: $openAtLogin)
                     .toggleStyle(.checkbox)
@@ -164,7 +165,7 @@ private struct Step: View {
                 Text(title).font(.headline)
                 Text(detail)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.captionText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .opacity(isWaiting ? 0.5 : 1)
@@ -179,12 +180,12 @@ private struct Step: View {
             case .busy(let text):
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text(text).font(.callout).foregroundStyle(.secondary)
+                    Text(text).font(.callout).foregroundStyle(Color.captionText)
                 }
             case .note(let text):
-                Text(text).font(.callout).foregroundStyle(.secondary)
+                Text(text).font(.callout).foregroundStyle(Color.captionText)
             case .done(let text):
-                Text(text).font(.callout).foregroundStyle(.secondary)
+                Text(text).font(.callout).foregroundStyle(Color.captionText)
             }
         }
     }

@@ -1,4 +1,5 @@
 import AppKit
+import SendspinMenuUI
 import SendspinServerKit
 import SwiftUI
 
@@ -97,7 +98,7 @@ struct QRScanView: View {
             .buttonStyle(.link)
             if !isCode {
                 Text("Or paste \(speaker)'s token in the menu.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.captionText)
             }
         }
         .multilineTextAlignment(.center)

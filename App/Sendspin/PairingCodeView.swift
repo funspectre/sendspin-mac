@@ -1,4 +1,5 @@
 import AppKit
+import SendspinMenuUI
 import SwiftUI
 
 /// The code a server such as Music Assistant asks for while it pairs with this Mac: this Mac
@@ -14,6 +15,7 @@ struct PairingCodeView: View {
     @State private var code = ""
     /// Every copy, so each one shows.
     @State private var copies = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let status = bridge.sourceStatus
@@ -29,55 +31,58 @@ struct PairingCodeView: View {
             .foregroundStyle(.secondary)
             if status.pairingCode != nil {
                 VStack(spacing: 6) {
-                    Text(grouped(code))
-                        .font(.system(size: 40, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .tracking(2)
-                        // Picked up: a lift, then it settles.
-                        .keyframeAnimator(initialValue: 1.0, trigger: copies) { content, scale in
-                            content.scaleEffect(scale)
-                        } keyframes: { _ in
-                            SpringKeyframe(1.08, duration: 0.15, spring: .snappy)
-                            SpringKeyframe(1.0, duration: 0.35, spring: .bouncy)
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture { copyCode() }
-                        .help("Click to copy it again")
-                        .accessibilityLabel(code.map(String.init).joined(separator: " "))
-                        .accessibilityHint("Copies the code")
-                        .accessibilityAddTraits(.isButton)
+                    Button { copyCode() } label: {
+                        Text(grouped(code))
+                            .font(.system(size: 40, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .tracking(2)
+                            // Picked up: a lift, then it settles.
+                            .keyframeAnimator(initialValue: 1.0, trigger: reduceMotion ? 0 : copies) { content, scale in
+                                content.scaleEffect(scale)
+                            } keyframes: { _ in
+                                SpringKeyframe(1.08, duration: 0.15, spring: .snappy)
+                                SpringKeyframe(1.0, duration: 0.35, spring: .bouncy)
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Click to copy it again")
+                    .accessibilityLabel(code.map(String.init).joined(separator: " "))
+                    .accessibilityHint("Copies the code")
                     // Always laid out, only faded and scaled in, so the window's size (set once,
                     // from this state) fits it.
                     Label {
                         Text("Copied")
                     } icon: {
                         Image(systemName: "doc.on.clipboard.fill")
-                            .symbolEffect(.bounce, value: copies)
+                            .symbolEffect(.bounce, value: reduceMotion ? 0 : copies)
                     }
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.captionText)
                     .opacity(copies > 0 ? 1 : 0)
-                    .scaleEffect(copies > 0 ? 1 : 0.6)
+                    .scaleEffect(copies > 0 || reduceMotion ? 1 : 0.6)
                     .animation(.spring(duration: 0.35), value: copies > 0)
                     .accessibilityHidden(copies == 0)
                 }
                 Text("Paste it in \(bridge.sourceServerName) to pair this Mac.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.captionText)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Close", action: close)
-                    .buttonStyle(.plain)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                closeButton
             } else if status.paired {
                 Label("Paired with \(bridge.sourceServerName)", systemImage: "checkmark.circle.fill")
                     .font(.headline)
                     .symbolRenderingMode(.multicolor)
             } else {
-                Text("Pairing ended")
+                Text("Not paired")
                     .font(.headline)
-                    .foregroundStyle(.secondary)
+                Text("To try again, start the setup in \(bridge.sourceServerName).")
+                    .font(.callout)
+                    .foregroundStyle(Color.captionText)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                closeButton
             }
         }
         .padding(24)
@@ -90,6 +95,13 @@ struct PairingCodeView: View {
             code = new
             copyCode(after: .milliseconds(400))
         }
+    }
+
+    private var closeButton: some View {
+        Button("Close", action: close)
+            .buttonStyle(.plain)
+            .font(.caption)
+            .foregroundStyle(Color.captionText)
     }
 
     /// `123-456`, as the spec presents a six-digit code (Pairing Code Presentation).

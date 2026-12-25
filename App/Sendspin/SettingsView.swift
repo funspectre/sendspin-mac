@@ -1,4 +1,5 @@
 import AppKit
+import SendspinMenuUI
 import SendspinServerKit
 import SwiftUI
 
@@ -30,14 +31,14 @@ struct SettingsView: View {
                     .disabled(bridge.availableFormats.count < 2)
                 } else {
                     LabeledContent("Audio format", value: bridge.selectedFormat.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.captionText)
                 }
             } footer: {
                 Text(bridge.activeFormat == nil
                      ? "Connect a speaker to choose from the formats it supports."
                      : "Speakers that can't play this format get the closest one they support.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.captionText)
             }
 
             serverOutput
@@ -56,7 +57,7 @@ struct SettingsView: View {
                             .buttonStyle(.link)
                     }
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.captionText)
                 }
             }
 
@@ -76,7 +77,7 @@ struct SettingsView: View {
                     Link("GitHub", destination: Self.repository)
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.captionText)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)
             }
@@ -135,7 +136,7 @@ struct SettingsView: View {
                      ? "What \(bridge.sourceServerName) plays on this Mac. This Mac's output follows the Sound settings."
                      : "Plays on \(bridge.serverOutputName) until the chosen output is back.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.captionText)
             }
         }
     }
@@ -197,7 +198,7 @@ struct SettingsView: View {
             } footer: {
                 Text("Only a paired speaker is sure to be yours: another device with its name can't take its place.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.captionText)
             }
         }
     }
@@ -246,7 +247,7 @@ struct SettingsView: View {
             } footer: {
                 Text("A removed source asks again before it plays. A paired source needs no permission.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.captionText)
             }
         }
     }

@@ -130,11 +130,11 @@ struct SpeakerMenuTests {
 
     @Suite("Groupable or not")
     struct GroupableOrNot {
-        /// Without a check, the icon says it plays, as in the Sound menu (one indicator per row).
-        @Test("An output that isn't groupable has no check, and a blue icon while it plays") func anOutputThatIsntGroupableHasNoCheckAndABlueIconWhileItPlays() {
+        /// The icon is blue as in the Sound menu; the check says it without colour.
+        @Test("An output that isn't groupable has a blue icon and a check that can't be clicked while it plays") func anOutputThatIsntGroupableHasABlueIconAndACheckWhileItPlays() {
             let playing = row(Output(isLocal: true, isGroupable: false, inGroup: true, plays: true),
                                    SpeakerMenu.Context(playsGroupable: false, groupCount: 1))
-            #expect(playing.check == .none)
+            #expect(playing.check == .filled)
             #expect(playing.click == nil)
             #expect(playing.iconIsBlue)
         }
@@ -163,13 +163,13 @@ struct SpeakerMenuTests {
 
     @Suite("Servers")
     struct Sources {
-        @Test("A source has no check; its icon is blue while it's the one chosen") func aSourceHasNoCheckAndABlueIconWhileChosen() {
+        @Test("Only the chosen source has a check, which can't be clicked, and a blue icon") func onlyTheChosenSourceHasACheckAndABlueIcon() {
             let chosen = SpeakerMenu.sourceRow(chosen: true, connection: .connected)
-            #expect(chosen.check == .none && chosen.click == nil)
+            #expect(chosen.check == .filled && chosen.click == nil)
             #expect(chosen.iconIsBlue)
             #expect(chosen.status == nil)
             let other = SpeakerMenu.sourceRow(chosen: false, connection: nil)
-            #expect(!other.iconIsBlue && other.status == nil && !other.showsWarning)
+            #expect(other.check == .none && !other.iconIsBlue && other.status == nil && !other.showsWarning)
         }
 
         /// Choosing it is what pairs it: that's said before.
@@ -182,8 +182,9 @@ struct SpeakerMenuTests {
 
         @Test("What's wrong with the chosen source gets a warning") func whatsWrongWithTheChosenSourceGetsAWarning() {
             let row = SpeakerMenu.sourceRow(chosen: true, connection: .failed("refused"))
-            #expect(row.status == "Can't connect" && row.showsWarning && !row.iconIsBlue)
-            #expect(SpeakerMenu.sourceRow(chosen: true, connection: .connecting).status == "Connecting…")
+            #expect(row.status == "Can't connect" && row.showsWarning && !row.iconIsBlue && row.check == .none)
+            let connecting = SpeakerMenu.sourceRow(chosen: true, connection: .connecting)
+            #expect(connecting.status == "Connecting…" && connecting.check == .none)
             #expect(SpeakerMenu.sourceRow(chosen: false, connection: .failed("refused")).status == nil)
             #expect(SpeakerMenu.sourceRow(chosen: false, connection: nil, isDiscovered: false).status == "Unavailable")
         }
@@ -193,12 +194,12 @@ struct SpeakerMenuTests {
         @Test("A server follows the same rules as a speaker") func aServerFollowsTheSameRulesAsASpeaker() {
             let context = SpeakerMenu.Context(groupCount: 0)
             let playing = row(SpeakerMenu.server(chosen: true, connected: true), context)
-            #expect(playing.check == .none)
+            #expect(playing.check == .filled && playing.click == nil)
             #expect(playing.iconIsBlue)
             #expect(playing.status == nil)
 
             let goneWhileChosen = row(SpeakerMenu.server(chosen: true, connected: false), context)
-            #expect(!goneWhileChosen.iconIsBlue)
+            #expect(!goneWhileChosen.iconIsBlue && goneWhileChosen.check == .none)
             #expect(goneWhileChosen.status == "Unavailable")
             #expect(goneWhileChosen.showsWarning)
 

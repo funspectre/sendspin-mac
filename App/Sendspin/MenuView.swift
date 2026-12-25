@@ -97,7 +97,7 @@ struct MenuView: View {
         let fill: Color = switch dot {
         case .plays: .accentColor  // drawn as a `DirectionMark`
         // The grey of a grey check: in, but not doing anything.
-        case .inUse: .secondary.opacity(0.5)
+        case .inUse: .idleMark
         case .notInUse: .clear
         }
         return HStack {
@@ -117,7 +117,7 @@ struct MenuView: View {
                 Circle()
                     .fill(fill)
                     .overlay {
-                        if dot == .notInUse { Circle().strokeBorder(Color.secondary.opacity(0.7), lineWidth: 1.5) }
+                        if dot == .notInUse { Circle().strokeBorder(Color.secondary, lineWidth: 1.5) }
                     }
                     .frame(width: 10, height: 10)
                     .frame(width: 16, height: 16)
@@ -173,7 +173,7 @@ struct MenuView: View {
             Text("Play \(bridge.chosenSourceName ?? "this Mac's sound") on")
                 .font(.caption)
                 .fontWeight(.semibold)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.captionText)
                 .lineLimit(1)
                 .padding(.bottom, 2)
             ForEach(bridge.players) { player in
@@ -276,7 +276,7 @@ private struct ServerPlaybackCaption: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color.captionText)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, destinationIndent)
         .padding(.bottom, 6)
@@ -335,7 +335,7 @@ private struct ServerOutputSection: View {
             Text("Play \(bridge.sourceServerName) on")
                 .font(.caption)
                 .fontWeight(.semibold)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.captionText)
                 .lineLimit(1)
                 .padding(.bottom, 2)
             OutputRow(name: bridge.serverOutputName,
@@ -356,7 +356,7 @@ private struct ServerOutputSection: View {
 }
 
 /// What plays on the speakers: the Mac's own sound, or a Sendspin source (a turntable, a TV).
-/// One at a time, so no checks: the one playing has the blue icon, as a server has, and its
+/// One at a time, so only the one playing has a check, and the blue icon, as a server has; its
 /// name chooses it. An unpaired source asks once before it plays (roles/source/v1.md,
 /// Unpaired access); one that needs pairing is paired under its row, as a speaker is. While a
 /// server is chosen it picks what it plays: the sources show, dimmed, with the Mac's sound,
@@ -375,7 +375,7 @@ private struct SourceSection: View {
                 }
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.captionText)
             .padding(.bottom, 2)
             VStack(alignment: .leading, spacing: 2) {
                 OutputRow(name: "This Mac", glyph: .symbol(bridge.macIcon),
@@ -472,7 +472,7 @@ private struct LookingRow: View {
                     .fontWeight(.semibold)
                 Text("Sendspin speakers and Music Assistant on your network show up here.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.captionText)
                     .fixedSize(horizontal: false, vertical: true)
                 WebLink(title: "Which speakers work with this app?",
                         url: URL(string: "https://www.sendspin-audio.com/#speakers")!)
@@ -568,7 +568,7 @@ private struct ServerRows: View {
     private func caption(_ text: AttributedString) -> some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.captionText)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -726,7 +726,7 @@ struct PairingCaption: View {
                 Text(verbatim: "\u{201C}\(message)\u{201D}")
                     .fixedSize(horizontal: false, vertical: true)
                 Text("— \(speaker)")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.captionText)
             case .waiting(nil):
                 // A static code is only taken while the speaker's pairing window is open, which
                 // a button on it usually opens (pairing.md, Pairing Window).
@@ -953,7 +953,7 @@ private struct CodeEntry: View {
             HStack(spacing: 4) {
                 ForEach(0..<length, id: \.self) { index in
                     if index == split {
-                        Text("–").foregroundStyle(.secondary)
+                        Text("–").foregroundStyle(Color.captionText)
                     }
                     slot(index)
                 }

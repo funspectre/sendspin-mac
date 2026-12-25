@@ -93,8 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: Pairing code
 
     /// A server started pairing by a code shown here: show it, near the top of the
-    /// screen, without taking focus from where it's typed. When it ends, the window says how
-    /// for a moment, then closes.
+    /// screen, without taking focus from where it's typed. Once paired, the
+    /// window says so for a moment, then closes; if it didn't pair, it stays and says what to do.
     private func pairingCodeChanged(_ code: String?) {
         if code != nil {
             pairingWindowClose?.cancel()
@@ -102,8 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else if pairingWindow != nil {
             pairingWindowClose = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled else { return }
-                self?.pairingWindow?.close()
+                guard !Task.isCancelled, let self, bridge.sourceStatus.paired else { return }
+                pairingWindow?.close()
             }
         }
     }
