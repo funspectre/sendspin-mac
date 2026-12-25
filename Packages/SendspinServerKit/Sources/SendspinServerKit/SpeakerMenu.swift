@@ -302,7 +302,8 @@ public enum SpeakerMenu {
         }
     }
 
-    /// The dot by "Sendspin" at the top of the menu: as the checks, blue while it plays, grey
+    /// The dot by "Sendspin" at the top of the menu, for the sound that goes out (what a server
+    /// plays on this Mac has a mark of its own): as the checks, blue while it plays, grey
     /// while it's in use but nothing goes out, an empty ring while it isn't in use.
     public enum Dot: Equatable, Sendable {
         /// Sendspin plays the Mac's sound (`sendspinPlays`).

@@ -14,7 +14,11 @@ public struct SourceStatus: Sendable, Equatable {
     /// The server is receiving the Mac's audio.
     public var streaming = false
     /// The server plays on this Mac.
-    public var playing = false
+    public var playing: Bool { playingFormat != nil }
+    /// The format it plays in, while it does.
+    public var playingFormat: AudioFormatSpec?
+    /// The server's audio is muted here, by the server or by the user.
+    public var playerMuted = false
     /// The server asked for the Mac's audio (`start`), and the stream opens with the next
     /// captured block: capture must run (roles/source/v1.md, Source command semantics).
     public var startRequested = false
@@ -151,8 +155,10 @@ public actor SourceClient {
         volumeContinuation.yield(volume)
     }
 
-    func commandMute(_ muted: Bool) async {
+    /// Mute a server's audio on this Mac; the server hears of it.
+    public func setPlayerMuted(_ muted: Bool) async {
         playerMuted = muted
+        status.playerMuted = muted
         playerOutput?.isMuted = muted
         for session in sessions.values { await session.setPlayerMuted(muted) }
     }
@@ -331,7 +337,7 @@ public actor SourceClient {
         status.serverName = admitted == nil ? nil : (admittedState.serverName ?? "Sendspin server")
         status.paired = admittedState.paired
         status.streaming = admittedState.streaming
-        status.playing = admittedState.playing
+        status.playingFormat = admittedState.playingFormat
         status.startRequested = admittedState.startAuthorized
         status.pairingCode = admittedState.pairingCode
         status.hasPairing = !credentials.records.isEmpty

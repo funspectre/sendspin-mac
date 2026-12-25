@@ -23,7 +23,7 @@ These hold across the menu. A new state should follow them, or change them here 
 2. **One word for gone: Unavailable.** For a speaker and for a server. Not "Offline".
 3. **Playing shows on the menu bar icon, not in the rows.** Sendspin's S gets its waves while the Mac's
    sound is going out: to a connected Sendspin speaker, or through the server's open stream
-   (`isPlaying`: sound in the last 3 s). Otherwise it's the S alone. Both are templates, in the
+   (`isPlaying`: sound in the last 3 s), and while a server plays on this Mac. Otherwise it's the S alone. Both are templates, in the
    menu bar's own colour (a coloured icon looked out of place on Liquid Glass). The rows don't say Playing or Idle: the Mac's own output couldn't (the app
    can't hear it), and a destination that works needs no word.
 4. **A row only says why it can't play.** "Unavailable" on the right, or a caption saying what
@@ -35,8 +35,8 @@ These hold across the menu. A new state should follow them, or change them here 
 6. **Show only what exists.** A destination appears once it's found (or chosen). Until
    anything is found, the menu says what it's looking for.
 7. **Choosing is all there is.** No switch: where the Mac plays follows from what's chosen, and
-   the dot at the top shows whether that goes through Sendspin, in the checks' colours: blue
-   while it plays, grey while it's in use but nothing goes out, an empty ring while it isn't
+   the dot at the top shows whether that goes through Sendspin, in the checks' colours: blue,
+   with an up arrow, while it plays, grey while it's in use but nothing goes out, an empty ring while it isn't
    in use.
 8. **One indicator per row.** Where an output is groupable, the check on the right is the
    group, as in Apple's AirPlay picker, and the icon only says what kind of device it is. Where
@@ -53,12 +53,13 @@ From top to bottom.
 
 | Row | Shown when |
 |---|---|
-| Sendspin, and the dot | Always. The dot is blue while Sendspin plays (when the menu bar icon has its waves), grey while the Mac's output is Sendspin but nothing goes out (silence, or every speaker in the group unavailable), an empty ring while the Mac plays directly. Its help and VoiceOver say which: "Playing: the Mac's sound goes through Sendspin", "In use: the Mac plays through Sendspin, but nothing goes out now" or "Not in use: the Mac plays directly". |
+| Sendspin, and the dot | Always. The dot is blue with an up arrow while the Mac's sound goes out through Sendspin. A second one with a down arrow shows while a server or a source plays on this Mac ("Receiving: [name] plays on this Mac"), in place of the grey dot or the empty ring. Otherwise it's grey while the Mac's output is Sendspin but nothing goes out (silence, or every speaker in the group unavailable), an empty ring while the Mac plays directly. Its help and VoiceOver say which: "Playing: the Mac's sound goes through Sendspin", "In use: the Mac plays through Sendspin, but nothing goes out now" or "Not in use: the Mac plays directly". |
 | Notice | The driver is missing or outdated, or Local Network access is denied. One at a time, in that order. Without the driver there are no rows below. |
 | The Mac's own output | Always (its built-in speakers when nothing else is there). First, as in AirPlay's list. |
 | The Sendspin speakers | Each speaker found or in the group. |
 | Looking for speakers… | No Sendspin speaker is found or in the group, and no server is connected or paired. Links to [which speakers work](https://www.sendspin-audio.com/#speakers). |
 | Divider, then the server (Music Assistant or another) | A server is connected to this Mac as its source, or paired with it (`offersServer`). Named after the server; see below. The divider: servers play on what they choose and don't group with the speakers. |
+| Divider, then "Playing on [the Mac's own output]" and the server | A server plays on this Mac, also without the driver, which it doesn't need. Its slider is the output's own volume, at 0 while it's muted; moving it unmutes. Hovering the name shows the format, clicking it opens Music Assistant, where what plays is chosen. It's not in the list above, which is where the Mac's sound goes: both can play at once. |
 
 ## Sendspin or direct follows what's chosen
 
@@ -79,7 +80,7 @@ choosing a server) is in `SpeakerMenuTests`.
 
 | Shows | Means |
 |---|---|
-| The S with its waves (`MenuBarIconPlaying`) | The Mac's sound is going out: to a connected Sendspin speaker (the Mac's own speakers alone don't count), or a server chosen with its stream open; and the Mac made sound in the last 3 s. The dot is blue then. VoiceOver: "Sendspin, playing". |
+| The S with its waves (`MenuBarIconPlaying`) | The Mac's sound is going out: to a connected Sendspin speaker (the Mac's own speakers alone don't count), or a server chosen with its stream open; and the Mac made sound in the last 3 s. Or a server plays on this Mac. The arrows at the top of the menu say which way. VoiceOver: "Sendspin, playing". |
 | The S alone (`MenuBarIcon`) | Anything else, including while the Mac plays directly. |
 
 Between the two, the S turns a half turn clockwise as the inner, then the outer waves fade in (0.7 s), and back as they fade out (`MenuBarIcon.swift`). The S is the same after a half turn, so it lands where it started. With Reduce Motion it switches at once.
@@ -128,7 +129,7 @@ falls back to the built-in speakers.
 
 ## A Sendspin server, such as Music Assistant
 
-The Mac is a Sendspin source for one server at a time, usually Music Assistant. The row is
+The Mac is a Sendspin source, and a player, for one server at a time, usually Music Assistant. The row is
 the same for any server, with two Music Assistant extras: its logo, and links to its own pages.
 The app knows it's Music Assistant when a `_mass._tcp` record on the network has the server's
 name (it remembers the names it has seen, so an offline Music Assistant keeps its logo). Any

@@ -51,6 +51,12 @@ final class BridgeController {
             return "\(rate) kHz · \(bitDepth)-bit"
         }
 
+        /// With its codec: "FLAC · 48 kHz · 16-bit".
+        static func label(of format: AudioFormatSpec) -> String {
+            let rateAndDepth = StreamFormat(sampleRate: format.sampleRate, bitDepth: format.bitDepth).label
+            return "\(format.codec.uppercased()) · \(rateAndDepth)"
+        }
+
         static func < (lhs: StreamFormat, rhs: StreamFormat) -> Bool {
             (lhs.sampleRate, lhs.bitDepth) < (rhs.sampleRate, rhs.bitDepth)
         }
@@ -177,16 +183,26 @@ final class BridgeController {
 
     /// Sendspin plays the Mac's sound, on a connected speaker or through the server's open
     /// stream: the menu bar icon's waves (`SpeakerMenu.sendspinPlays`).
-    var isPlaying: Bool {
+    var isPlaying: Bool { sendsSound || receivesFrom != nil }
+
+    /// Who plays on this Mac over Sendspin: a server, or the source chosen in the menu.
+    var receivesFrom: String? {
+        if sourceStatus.playing { return sourceServerName }
+        guard let activeSource, localPlayer != nil, statuses[activeSource]?.inputStreaming == true else { return nil }
+        return playerNames[activeSource] ?? activeSource
+    }
+
+    /// The Mac's sound, or a source's, goes out to a Sendspin speaker or server.
+    private var sendsSound: Bool {
         // A source plays instead of the Mac's sound, while it streams.
         let hasSound = activeSource == nil ? hasSound : statuses[activeSource!]?.inputStreaming == true
         return SpeakerMenu.sendspinPlays(hasSound: hasSound, route: destination == .server ? .server : .speakers,
-                                         speakerConnected: hasConnectedSpeakers || localPlayer != nil && activeSource != nil,
+                                         speakerConnected: hasConnectedSpeakers,
                                          serverStreaming: sourceStatus.streaming)
     }
 
     /// The dot at the top of the menu (`SpeakerMenu.dot`).
-    var dot: SpeakerMenu.Dot { SpeakerMenu.dot(sendspinIsOutput: isMacOutput, sendspinPlays: isPlaying) }
+    var dot: SpeakerMenu.Dot {  SpeakerMenu.dot(sendspinIsOutput: isMacOutput, sendspinPlays: sendsSound) }
 
     /// A server found this Mac, or is paired with it: the menu offers the choice.
     var offersServer: Bool { sourceStatus.connected || sourceStatus.hasPairing }
@@ -784,6 +800,18 @@ final class BridgeController {
             await source.setPlayerOutput(player)
             Task.detached { old?.shutdown() }
         }
+    }
+
+    /// Where a server's audio plays.
+    var localName: String { localDevice?.name ?? "This Mac" }
+
+    /// The volume of what a server plays here: the output's own, and 0 while it's muted.
+    var serverPlaybackVolume: Int? { sourceStatus.playerMuted ? localVolume.map { _ in 0 } : localVolume }
+
+    /// Setting a volume unmutes, as the volume keys do.
+    func setServerPlaybackVolume(_ volume: Int) {
+        if sourceStatus.playerMuted { Task { [source] in await source.setPlayerMuted(false) } }
+        setPlayerVolume(Self.localKey, volume)
     }
 
     private func localVolumeChanged() {

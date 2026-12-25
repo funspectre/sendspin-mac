@@ -22,7 +22,7 @@ actor SourceSession {
         var streaming = false
         var playerActive = false
         /// The server's stream plays on this Mac.
-        var playing = false
+        var playingFormat: AudioFormatSpec?
         /// The server's `start` is held, waiting for audio to open the stream with.
         var startAuthorized = false
         /// A pairing attempt runs, from client/pair-init until success or abort: it's never
@@ -742,7 +742,7 @@ actor SourceSession {
         case "volume":
             if let volume = command.volume { await client.commandVolume(min(100, max(0, volume))) }
         case "mute":
-            if let mute = command.mute { await client.commandMute(mute) }
+            if let mute = command.mute { await client.setPlayerMuted(mute) }
         default:
             break
         }
@@ -752,13 +752,13 @@ actor SourceSession {
     private func startPlayback(_ format: SourceFormat) throws {
         if playerStream != nil {
             guard playerStream!.change(to: format) else { throw SessionError.protocolViolation("format we didn't list") }
+            setPlayingFormat(format)
             return
         }
         guard let stream = PlayerStream(format: format) else { throw SessionError.protocolViolation("format we didn't list") }
         playerStream = stream
         playerOutput?.follow(RemoteClock(filter))
-        state.playing = true
-        Task { await client.sessionChanged(self) }
+        setPlayingFormat(format)
         playback = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.handOutAudio()
@@ -798,8 +798,14 @@ actor SourceSession {
         playback = nil
         playerStream = nil
         playerOutput?.stop()
-        state.playing = false
+        setPlayingFormat(nil)
         Log.info("Player: stream ended (\(reason))")
+    }
+
+    private func setPlayingFormat(_ format: SourceFormat?) {
+        state.playingFormat = format.flatMap { format in
+            PlayerStream.supportedFormats.first { $0.codec == format.codec && $0.bitDepth == format.bitDepth }
+        }
         Task { await client.sessionChanged(self) }
     }
 

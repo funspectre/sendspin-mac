@@ -32,6 +32,8 @@ And speakers or players that speak **Sendspin 1**, the encrypted version of the 
 
 Then **Music Assistant** shows up in the menu, below the speakers. Set this Mac up in Music Assistant and enter the code the Mac shows, and Music Assistant can play the Mac's audio on any of its speakers and groups, AirPlay, Chromecast and Sonos included: choose it in the menu, and select this Mac as an input source there. Music Assistant chooses the speakers and the volume, and it isn't in sync with the speakers in the menu, so the Mac plays to one or the other.
 
+It works the other way around too: once paired, this Mac is a player in Music Assistant. What Music Assistant plays on it comes out of the Mac's own speakers, in sync with its other players, and shows in the menu with its volume.
+
 ## Why not just AirPlay?
 
 If your speakers have AirPlay, it is the easier choice: it's built into every Mac, needs no driver or permissions, and works from your iPhone too. This app is for Sendspin speakers, and if sound quality matters to you, it has a few things going for it:
@@ -53,7 +55,7 @@ apps ─► "Sendspin" output device (Driver/, HAL plug-in)
            │ read back from the driver, same host clock
            ▼
         menu bar app (App/) ── SendspinServerKit (Packages/) ── ws:// ──► speakers
-                                         └── ws:// ──► Music Assistant (as a source)
+                                         └── ws:// ──► Music Assistant (as a source, and a player)
 ```
 
 | Path | What |
