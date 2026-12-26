@@ -173,24 +173,25 @@ enum FLACFrames {
     static func split(_ chunk: Data) -> [Data]? {
         let bytes = [UInt8](chunk)
         guard headerLength(bytes, at: 0) != nil else { return nil }
-        var frames: [Data] = []
+        var ends: [Int] = []
         var start = 0
-        while start < bytes.count {
-            var end: Int?
-            var candidate = start + 1
-            while candidate <= bytes.count {
-                if candidate == bytes.count || headerLength(bytes, at: candidate) != nil, candidate - start >= 4,
-                   crc16(bytes[start..<candidate - 2]) == UInt16(bytes[candidate - 2]) << 8 | UInt16(bytes[candidate - 1]) {
-                    end = candidate
-                    break
+        // Over a whole frame, its own CRC included, the CRC is 0: one pass finds every end.
+        var crc: UInt16 = 0
+        bytes.withUnsafeBufferPointer { raw in
+            crc16Table.withUnsafeBufferPointer { table in
+                var index = 0
+                while index < raw.count {
+                    crc = crc << 8 ^ table[Int(UInt8(crc >> 8) ^ raw[index])]
+                    index += 1
+                    guard crc == 0, index - start >= 4, index == raw.count || headerLength(bytes, at: index) != nil
+                    else { continue }
+                    ends.append(index)
+                    start = index
                 }
-                candidate += 1
             }
-            guard let end else { return nil }
-            frames.append(Data(bytes[start..<end]))
-            start = end
         }
-        return frames
+        guard ends.last == bytes.count else { return nil }
+        return zip([0] + ends, ends).map { Data(bytes[$0..<$1]) }
     }
 
     /// The length of a valid frame header at `offset`, CRC-8 included.
@@ -218,6 +219,8 @@ enum FLACFrames {
         }
         return crc
     }
+
+    private static let crc16Table: [UInt16] = (0...255).map { crc16([UInt8($0)]) }
 
     static func crc16(_ bytes: ArraySlice<UInt8>) -> UInt16 {
         var crc: UInt16 = 0
