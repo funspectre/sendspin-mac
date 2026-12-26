@@ -19,6 +19,8 @@ public struct SourceStatus: Sendable, Equatable {
     public var playingFormat: AudioFormatSpec?
     /// The server's audio is muted here, by the server or by the user.
     public var playerMuted = false
+    /// What the server's group plays, for macOS's Now Playing (`showsNowPlaying`).
+    public var nowPlaying: NowPlaying?
     /// The server asked for the Mac's audio (`start`), and the stream opens with the next
     /// captured block: capture must run (roles/source/v1.md, Source command semantics).
     public var startRequested = false
@@ -161,6 +163,11 @@ public actor SourceClient {
         status.playerMuted = muted
         playerOutput?.isMuted = muted
         for session in sessions.values { await session.setPlayerMuted(muted) }
+    }
+
+    /// Control what the server's group plays; ignored when the server doesn't take it now.
+    public func control(_ command: NowPlaying.Command, positionMs: Int? = nil) async {
+        await admitted?.control(command, positionMs: positionMs)
     }
 
     /// One captured block of the Mac's audio, `captureTimeUs` on this Mac's clock.
@@ -338,6 +345,7 @@ public actor SourceClient {
         status.paired = admittedState.paired
         status.streaming = admittedState.streaming
         status.playingFormat = admittedState.playingFormat
+        status.nowPlaying = admittedState.nowPlaying
         status.startRequested = admittedState.startAuthorized
         status.pairingCode = admittedState.pairingCode
         status.hasPairing = !credentials.records.isEmpty

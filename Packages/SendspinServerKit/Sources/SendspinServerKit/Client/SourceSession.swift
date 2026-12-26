@@ -5,7 +5,8 @@ import Foundation
 /// roles: a server-initiated connection (Music Assistant dials us). It runs the Noise handshake as
 /// responder, keeps the clock in sync, pairs with the pairing token or a pairing code shown
 /// on this Mac, streams the Mac's audio while the server asks for it (roles/source/v1.md), and
-/// plays the server's audio on the Mac (roles/player/v1.md).
+/// plays the server's audio on the Mac (roles/player/v1.md), with what's playing and its
+/// controls (roles/metadata, artwork and controller).
 actor SourceSession {
     /// Which PSK keyed the session (connection.md, Pre-Shared Key).
     enum PSKCategory: String {
@@ -23,6 +24,8 @@ actor SourceSession {
         var playerActive = false
         /// The server's stream plays on this Mac.
         var playingFormat: AudioFormatSpec?
+        /// What the server's group plays.
+        var nowPlaying: NowPlaying?
         /// The server's `start` is held, waiting for audio to open the stream with.
         var startAuthorized = false
         /// A pairing attempt runs, from client/pair-init until success or abort: it's never
@@ -109,6 +112,17 @@ actor SourceSession {
     private var playerStream: PlayerStream?
     private var playback: Task<Void, Never>?
 
+    // Now playing.
+    private var metadata = MetadataTimeline()
+    private var controller: ControllerStateReceived.Controller?
+    private var artwork = ArtworkReceiver()
+    /// The artwork stream's channel, while one is open.
+    private var artworkChannel: ArtworkStartReceived.Artwork.Channel?
+    /// Waits for the next track details or image that take effect later.
+    private var nowPlayingUpdate: Task<Void, Never>?
+    /// When the clock wasn't measured yet: the current metadata counts from then.
+    private var metadataReceivedAtUs: Int64 = 0
+
     init(client: SourceClient, connection: IncomingConnection, credentials: SourceCredentials,
          name: String, softwareVersion: String, available: Bool, sending: Bool,
          playerOutput: (any PlayerOutput)?, playerVolume: Int?, playerMuted: Bool) {
@@ -136,6 +150,7 @@ actor SourceSession {
             if activated { Log.info(message) } else { Log.debug(message) }
         }
         timeSync?.cancel()
+        nowPlayingUpdate?.cancel()
         pairingTimeout?.cancel()
         timeReply?.resume(returning: nil)
         timeReply = nil
@@ -201,6 +216,10 @@ actor SourceSession {
             guard let message = try channel?.open(ciphertext) else { continue }
             if message.type == PlayerAudioChunk.messageType {
                 try receivePlayerAudio(message.payload)
+                continue
+            }
+            if message.type == Self.artworkMessageType {
+                try receiveArtwork(message.payload)
                 continue
             }
             guard message.type == SecureChannel.jsonType else { continue }
@@ -288,18 +307,24 @@ actor SourceSession {
             if let command = commands.source?.command { handleSourceCommand(command) }
             if let command = commands.player { await handlePlayerCommand(command) }
         case "stream/start":
-            // Left unread without the role or playback (messaging.md, stream/start).
-            guard canPlay else { break }
-            if let player = try MessageCoding.payload(StreamStartReceived.self, from: data).player {
+            // Left unread without the role; the player's also without playback, which artwork
+            // doesn't need (messaging.md, stream/start).
+            if canPlay, let player = try MessageCoding.payload(StreamStartReceived.self, from: data).player {
                 try startPlayback(player.format)
             }
+            if isActive("artwork@v1"),
+               let artwork = try MessageCoding.payload(ArtworkStartReceived.self, from: data).artwork {
+                startArtwork(artwork)
+            }
+        case "server/state":
+            try receiveState(data)
         case "stream/clear":
             let clear = try MessageCoding.payload(StreamRolesReceived.self, from: data)
             if clear.includesPlayer { clearPlayback(fromUs: clear.fromTimestamp) }
         case "stream/end":
-            if try MessageCoding.payload(StreamRolesReceived.self, from: data).includesPlayer {
-                endPlayback(reason: "ended by the server")
-            }
+            let end = try MessageCoding.payload(StreamRolesReceived.self, from: data)
+            if end.includesPlayer { endPlayback(reason: "ended by the server") }
+            if end.includesArtwork { endArtwork() }
         case "server/pair-init":
             try await beginCodeRound(MessageCoding.payload(ServerPairInitReceived.self, from: data))
         case "server/pair-auth":
@@ -324,7 +349,7 @@ actor SourceSession {
             sendMessage("client/goodbye", ClientGoodbyeMessage(reason: "unpaired"))
             return true
         default:
-            break  // group/update, server/state and anything newer: nothing for our roles.
+            break  // group/update and anything newer: nothing for our roles.
         }
         return false
     }
@@ -400,15 +425,18 @@ actor SourceSession {
         activated = true
         state.activities = activate.activities
 
-        // Roles: only `source@v1` and `player@v1` are ours; anything else listed is ignored.
+        // Roles: anything listed that isn't ours is ignored.
         let wasActive = state.sourceActive, wasPlayer = state.playerActive
         activeRoles = roles
         state.sourceActive = roles.contains("source@v1")
         if wasActive && !state.sourceActive { endStream(reason: "source role removed") }
         state.playerActive = roles.contains("player@v1")
         if !canPlay { endPlayback(reason: "playback deactivated") }
-        if !state.sourceActive && !state.playerActive { lastSentState = nil }
+        let hadArtwork = lastSentState?.artwork != nil
+        if !hasClientState { lastSentState = nil }
+        nowPlayingRolesChanged()
         let added = state.sourceActive && !wasActive || state.playerActive && !wasPlayer
+            || isActive("artwork@v1") && !hadArtwork
         sendState(force: added)
         if activities.contains("playback"), let serverID = state.serverID {
             await client.recordPlayback(serverID: serverID)
@@ -691,6 +719,7 @@ actor SourceSession {
         if converged && !wasConverged {
             Log.info("Source: clock in sync with \(state.serverName ?? "server") (±\(Int(filter.error)) µs)")
             sendState(force: true)
+            updateNowPlaying()
         }
     }
 
@@ -704,14 +733,124 @@ actor SourceSession {
     /// Report availability and each active role's state once the clock is in sync (only then
     /// may the client be available), and whenever they change.
     private func sendState(force: Bool = false) {
-        guard state.sourceActive || state.playerActive, converged, !rehandshaking else { return }
+        guard hasClientState, converged, !rehandshaking else { return }
         let message = ClientStateMessage(
             available: available,
             source: state.sourceActive ? .init(signal: signalPresent ? "present" : "absent") : nil,
-            player: state.playerActive ? playerState : nil)
+            player: state.playerActive ? playerState : nil,
+            artwork: isActive("artwork@v1") ? .init() : nil)
         guard force || message != lastSentState else { return }
         lastSentState = message
         sendMessage("client/state", message)
+    }
+
+    private func isActive(_ role: String) -> Bool { activeRoles.contains(role) }
+
+    /// An active role has something to report in client/state.
+    private var hasClientState: Bool { state.sourceActive || state.playerActive || isActive("artwork@v1") }
+
+    // MARK: Now playing
+
+    /// Artwork channel 0, the only one we ask for (roles/artwork/v1.md).
+    private static let artworkMessageType: UInt8 = 8
+
+    private func receiveState(_ data: Data) throws {
+        if isActive("metadata@v1"),
+           let metadata = try MessageCoding.payload(MetadataStateReceived.self, from: data).metadata {
+            metadataReceivedAtUs = ServerClock.nowMicros()
+            self.metadata.receive(metadata, nowUs: converged ? serverNowUs : nil)
+        }
+        if isActive("controller@v1"),
+           let controller = try MessageCoding.payload(ControllerStateReceived.self, from: data).controller {
+            self.controller = controller
+        }
+        updateNowPlaying()
+    }
+
+    private func startArtwork(_ stream: ArtworkStartReceived.Artwork) {
+        let channel = stream.channels.first.flatMap { $0.source == "none" ? nil : $0 }
+        // A new configuration drops what was to come; without the channel, what shows goes too.
+        if channel == nil || (artworkChannel != nil && channel != artworkChannel) { artwork = ArtworkReceiver() }
+        artworkChannel = channel
+        updateNowPlaying()
+    }
+
+    private func receiveArtwork(_ body: Data) throws {
+        guard isActive("artwork@v1"), artworkChannel != nil else { return }
+        do {
+            try artwork.receive(body)
+        } catch ArtworkReceiver.Failure.malformed(let what) {
+            throw SessionError.protocolViolation("artwork: \(what)")
+        }
+        // Parts change nothing until the last.
+        if artwork.dueUs != nil { updateNowPlaying() }
+    }
+
+    private func endArtwork() {
+        artworkChannel = nil
+        artwork = ArtworkReceiver()
+        updateNowPlaying()
+    }
+
+    /// A removed role's state goes with it (messaging.md, server/activate).
+    private func nowPlayingRolesChanged() {
+        if !isActive("metadata@v1") { metadata = MetadataTimeline() }
+        if !isActive("controller@v1") { controller = nil }
+        if !isActive("artwork@v1") {
+            artworkChannel = nil
+            artwork = ArtworkReceiver()
+        }
+        updateNowPlaying()
+    }
+
+    private var serverNowUs: Int64 { filter.serverTime(fromClient: ServerClock.nowMicros()) }
+
+    /// Apply what's due, show it, and come back for what's due next.
+    private func updateNowPlaying() {
+        nowPlayingUpdate?.cancel()
+        nowPlayingUpdate = nil
+        if converged {
+            let nowUs = serverNowUs
+            _ = metadata.advance(toUs: nowUs)
+            _ = artwork.advance(toUs: nowUs)
+            if let nextUs = [metadata.pending?.timestamp, artwork.dueUs].compactMap({ $0 }).min() {
+                nowPlayingUpdate = Task { [weak self] in
+                    // At most a minute at a time, so a changed clock or a sleep can't strand it.
+                    try? await Task.sleep(for: .microseconds(min(max(nextUs - nowUs, 1_000), 60_000_000)))
+                    guard !Task.isCancelled else { return }
+                    await self?.updateNowPlaying()
+                }
+            }
+        }
+        let nowPlaying = currentNowPlaying
+        guard nowPlaying != state.nowPlaying else { return }
+        state.nowPlaying = nowPlaying
+        Task { await client.sessionChanged(self) }
+    }
+
+    private var currentNowPlaying: NowPlaying? {
+        guard let track = metadata.current, let title = track.title, !title.isEmpty else { return nil }
+        let measuredAtUs = converged ? filter.clientTime(fromServer: track.timestamp) : metadataReceivedAtUs
+        return NowPlaying(title: title, artist: track.artist, album: track.album,
+                          durationMs: track.progress.flatMap { $0.trackDuration > 0 ? $0.trackDuration : nil },
+                          positionMs: track.progress?.trackProgress, measuredAtUs: measuredAtUs,
+                          speed: track.progress.map { Double($0.playbackSpeed) / 1_000 } ?? 1,
+                          artwork: artwork.current,
+                          commands: Set((controller?.supportedCommands ?? []).compactMap(NowPlaying.Command.init)),
+                          seekMaxMs: controller?.seekMaxMs)
+    }
+
+    /// Tell the server's group, if it takes that now (roles/controller/v1.md, client/command).
+    func control(_ command: NowPlaying.Command, positionMs: Int?) {
+        guard isActive("controller@v1"), let controller, controller.supportedCommands.contains(command.rawValue)
+        else { return }
+        var positionMs = positionMs
+        if command == .seek {
+            guard let position = positionMs, let maxMs = controller.seekMaxMs else { return }
+            positionMs = min(max(0, position), maxMs)
+        }
+        Log.info("Player: \(command.rawValue)\(positionMs.map { " to \($0) ms" } ?? "") sent to \(state.serverName ?? "the server")")
+        sendMessage("client/command", ClientCommandMessage(command, positionMs: positionMs))
     }
 
     // MARK: Player

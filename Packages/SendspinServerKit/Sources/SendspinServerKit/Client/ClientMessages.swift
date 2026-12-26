@@ -125,6 +125,85 @@ struct StreamStartReceived: Decodable {
     var player: Player?
 }
 
+// Each role's part is a type of its own, decoded only while the role is active: an inactive
+// role's object is left unvalidated (messaging.md, server/activate).
+
+/// stream/start for the artwork role.
+struct ArtworkStartReceived: Decodable {
+    struct Artwork: Decodable {
+        struct Channel: Decodable, Equatable {
+            var source: String
+            var format: String?
+            var width: Int?
+            var height: Int?
+        }
+
+        var channels: [Channel]
+    }
+
+    var artwork: Artwork?
+}
+
+/// server/state for the metadata role: the group's track.
+struct MetadataStateReceived: Decodable {
+    var metadata: MetadataReceived?
+}
+
+/// server/state for the controller role: what the group can be told.
+struct ControllerStateReceived: Decodable {
+    struct Controller: Decodable {
+        var supportedCommands: [String]
+        var seekMaxMs: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case supportedCommands = "supported_commands"
+            case seekMaxMs = "seek_max_ms"
+        }
+    }
+
+    var controller: Controller?
+}
+
+struct MetadataReceived: Decodable, Equatable {
+    struct Progress: Decodable, Equatable {
+        var trackProgress: Int
+        /// 0 when unknown.
+        var trackDuration: Int
+        /// Times 1000; 0 is paused.
+        var playbackSpeed: Int
+
+        enum CodingKeys: String, CodingKey {
+            case trackProgress = "track_progress"
+            case trackDuration = "track_duration"
+            case playbackSpeed = "playback_speed"
+        }
+    }
+
+    var timestamp: Int64
+    var title: String?
+    var artist: String?
+    var album: String?
+    var progress: Progress?
+}
+
+struct ClientCommandMessage: Encodable {
+    struct Controller: Encodable {
+        var command: String
+        var positionMs: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case command
+            case positionMs = "position_ms"
+        }
+    }
+
+    var controller: Controller
+
+    init(_ command: NowPlaying.Command, positionMs: Int? = nil) {
+        controller = Controller(command: command.rawValue, positionMs: positionMs)
+    }
+}
+
 /// stream/clear and stream/end: the roles they're for, all of them when it lists none.
 struct StreamRolesReceived: Decodable {
     var roles: [String]?
@@ -132,6 +211,7 @@ struct StreamRolesReceived: Decodable {
     var fromTimestamp: Int64?
 
     var includesPlayer: Bool { roles?.contains("player") ?? true }
+    var includesArtwork: Bool { roles?.contains("artwork") ?? true }
 
     enum CodingKeys: String, CodingKey {
         case roles
@@ -243,7 +323,7 @@ struct ClientHelloMessage: Encodable {
 
     var name: String
     var deviceInfo: DeviceInfoMessage
-    var supportedRoles = ["player@v1", "source@v1"]
+    var supportedRoles = ["player@v1", "source@v1", "metadata@v1", "artwork@v1", "controller@v1"]
     var playerSupport = PlayerSupport()
     var sourceSupport = SourceSupport()
     var supportedPairMethods = PairMethods()
@@ -304,9 +384,21 @@ struct ClientStateMessage: Encodable, Equatable {
         }
     }
 
+    struct Artwork: Encodable, Equatable {
+        struct Channel: Encodable, Equatable {
+            var source = "album"
+            var format = "jpeg"
+            var width = 512
+            var height = 512
+        }
+
+        var channels = [Channel()]
+    }
+
     var available: Bool
     var source: Source?
     var player: Player?
+    var artwork: Artwork?
 }
 
 struct ClientStreamStartMessage: Encodable {

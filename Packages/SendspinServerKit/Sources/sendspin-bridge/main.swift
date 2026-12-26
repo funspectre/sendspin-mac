@@ -26,7 +26,9 @@ let usage = """
       --source          be a Sendspin source instead (source@v1 client): advertise as
                         _sendspin._tcp, print the pairing token for Music Assistant, and
                         stream the audio to the server that pairs and asks for it. It's a
-                        player too: with --local, the server's audio plays on that output
+                        player too: with --local, the server's audio plays on that output.
+                        What the server plays is logged, and a line on stdin controls it:
+                        play, pause, next, previous, or seek and the position in ms
       --measure-sync    measure lip sync acoustically: play chirps into the Sendspin device
                         (the app must be streaming to the speakers) and listen with a mic
       --mic NAME        microphone for --measure-sync (default: the default input)
@@ -560,7 +562,16 @@ func runSource(_ options: Options) async {
     await client.setAvailable(true)
     let statusTask = Task {
         var shownCode: String?
+        var shownTrack: NowPlaying?
         for await status in client.statusUpdates {
+            if let track = status.nowPlaying, track != shownTrack {
+                Log.info("Now playing: \(track.title) / \(track.artist ?? "-") / \(track.album ?? "-"), "
+                    + "\(track.positionMs(atUs: ServerClock.nowMicros()) ?? -1) of \(track.durationMs ?? -1) ms at \(track.speed)x, "
+                    + "artwork \(track.artwork?.count ?? 0) bytes, takes \(track.commands.map(\.rawValue).sorted().joined(separator: " "))")
+            } else if status.nowPlaying == nil, shownTrack != nil {
+                Log.info("Now playing: nothing")
+            }
+            shownTrack = status.nowPlaying
             Log.info("Source: \(status.serverName.map { "\($0), \(status.paired ? "paired" : "not paired")" } ?? "no server")"
                 + (status.streaming ? ", streaming" : "") + (status.playing ? ", playing" : "") + (status.advertisedName.map { " (advertised as \($0))" } ?? ""))
             // The terminal is this tool's display for the dynamic pairing code.
@@ -570,6 +581,13 @@ func runSource(_ options: Options) async {
             }
         }
     }
+    let controls = Task {
+        for try await line in FileHandle.standardInput.bytes.lines {
+            let words = line.split(separator: " ")
+            guard let command = words.first.flatMap({ NowPlaying.Command(rawValue: String($0)) }) else { continue }
+            await client.control(command, positionMs: words.dropFirst().first.flatMap { Int($0) })
+        }
+    }
     let pump = Task {
         for await block in source {
             await client.deliver(block.pcm, captureTimeUs: block.captureTimeUs, bitDepth: 16)
@@ -577,6 +595,7 @@ func runSource(_ options: Options) async {
     }
     for await _ in stopSignal() { break }
     Log.info("Shutting down")
+    controls.cancel()
     pump.cancel()
     statusTask.cancel()
     volumeTask.cancel()

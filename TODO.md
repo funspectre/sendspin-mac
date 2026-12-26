@@ -15,7 +15,7 @@ speakers just as easily. If AirPlay doesn't make the user do something, this app
    the code as a QR code (`qr_code` format, a SHOULD).
 2. **The other roles.** "All servers MUST implement all versions of these roles": besides
    `player`, that's `controller` (play/pause/next, group volume by the spec's algorithm,
-   `switch`), `metadata` and `artwork` (what's playing; needs macOS's Now Playing info),
+   `switch`), `metadata` and `artwork` (what's playing on the Mac; needs macOS's Now Playing info of other apps, which has no public API),
    `color` (derived colours, with contrast rules), `visualizer` (loudness, beat, spectrum from
    the captured audio) and `source` (audio from capture devices). A server may decline to
    activate a role, so speakers that offer them play fine today; this is conformance, not a

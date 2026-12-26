@@ -44,6 +44,10 @@ Scenarios:
                              and a stream/end leaves the connection open.
     player-bad-format        A stream/start in a format the client didn't list: it closes.
     player-short-chunk       An audio chunk too short for its header: it closes.
+    now-playing              Track details, artwork in parts and a scheduled next track show at
+                             their time; a command goes out only while the server takes it, a
+                             seek within its range (roles/metadata, artwork, controller).
+    artwork-out-of-order     An artwork part without an announce: the client closes.
     abandoned-rounds-count   20 pairing attempts, each cancelled once its code is shown: every
                              round begun counts, so the next attempt is held back with
                              client/pair-pending (pairing.md, Rounds). Then a second server's
@@ -104,7 +108,7 @@ class Bridge:
         self.process = await asyncio.create_subprocess_exec(
             self.path, "--source", "--tone", "--no-advertise", "--name", "Test Source",
             "--config-dir", self.config, "-v",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         deadline = time.monotonic() + 15
         while self.token is None or self.port is None:
             if time.monotonic() > deadline:
@@ -485,6 +489,83 @@ async def player_short_chunk(bridge: Bridge):
     await expect_closed(server, "a 12-byte audio chunk")
 
 
+async def now_playing_server(bridge: Bridge) -> Server:
+    server, _ = await paired_player(bridge)
+    # Idle: unlike the player's, an artwork stream may start without playback.
+    roles = ["player@v1", "metadata@v1", "artwork@v1", "controller@v1"]
+    await server.send("server/activate", {"activities": [], "active_roles": roles})
+    state = await server.expect("client/state", 5)
+    channels = state.get("artwork", {}).get("channels")
+    if channels != [{"source": "album", "format": "jpeg", "width": 512, "height": 512}]:
+        raise Failure(f"expected one album artwork channel: {state}")
+    await server.send("stream/start", {"server_transmitted": now_us(), "artwork": {"channels": channels}})
+    await server.send("server/activate", {"activities": ["playback"], "active_roles": roles})
+    return server
+
+
+async def logged(bridge: Bridge, text: str, seconds: float = 2) -> str:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if found := [line for line in bridge.lines if text in line]:
+            return found[-1]
+        await asyncio.sleep(0.02)
+    raise Failure(f"the client didn't log {text!r}")
+
+
+async def now_playing(bridge: Bridge):
+    server = await now_playing_server(bridge)
+
+    def track(title: str, at: int) -> dict:
+        return {"metadata": {"timestamp": at, "title": title, "artist": "Artist", "album": "Album", "progress": {
+            "track_progress": 60_000, "track_duration": 180_000, "playback_speed": 1000}}}
+
+    async def control(line: str):
+        bridge.process.stdin.write(f"{line}\n".encode())
+        await bridge.process.stdin.drain()
+
+    await server.send("server/state", track("First", now_us()))
+    line = await logged(bridge, "Now playing: First / Artist / Album, ")
+    position = int(line.split("Album, ")[1].split()[0])
+    if not 59_900 <= position <= 60_500 or "of 180000 ms at 1.0x" not in line:
+        raise Failure(f"the wrong position: {line}")
+
+    image = os.urandom(1000)
+    await server.enc.send_bytes(b"\x08\x02" + struct.pack(">qI", now_us(), len(image)))
+    await server.enc.send_bytes(b"\x08\x00" + image[:600])
+    await server.enc.send_bytes(b"\x08\x00" + image[600:])
+    await logged(bridge, "artwork 1000 bytes")
+
+    due = now_us() + 1_000_000
+    await server.send("server/state", track("Second", due))
+    await logged(bridge, "Now playing: Second", 3)
+    if (late := (now_us() - due) / 1000) < -50 or late > 300:
+        raise Failure(f"the scheduled track showed {late:.0f} ms after its time")
+
+    await control("pause")  # not offered yet
+    await server.send("server/state", {"controller": {
+        "supported_commands": ["pause", "seek", "volume"], "volume": 50, "muted": False, "repeat": "off",
+        "shuffle": False, "seek_max_ms": 180_000}})
+    await logged(bridge, "takes pause seek")
+    await control("next")  # not offered
+    await control("seek 999999")
+    if (command := await server.expect("client/command", 3)) != {"controller": {"command": "seek", "position_ms": 180_000}}:
+        raise Failure(f"expected a seek to the end, and nothing before it: {command}")
+    await control("pause")
+    if (command := await server.expect("client/command", 3)) != {"controller": {"command": "pause"}}:
+        raise Failure(f"expected a pause: {command}")
+    await server.send("server/state", {"metadata": {"timestamp": now_us()}})
+    await logged(bridge, "Now playing: nothing")
+    if server.closed.is_set():
+        raise Failure("the client closed the connection")
+    await server.close()
+
+
+async def artwork_out_of_order(bridge: Bridge):
+    server = await now_playing_server(bridge)
+    await server.enc.send_bytes(b"\x08\x00" + bytes(10))
+    await expect_closed(server, "an artwork part without an announce")
+
+
 async def abandoned_rounds_count(bridge: Bridge):
     server = Server("Patient Server")
     await server.connect(bridge.url)
@@ -534,6 +615,7 @@ SCENARIOS = {"rehandshake-bad-method": rehandshake_bad_method, "admission-race":
              "malformed-psk-id": malformed_psk_id, "source-start-streams": source_start_streams,
              "no-codecs": no_codecs, "player-commands": player_commands, "player-stream": player_stream,
              "player-bad-format": player_bad_format, "player-short-chunk": player_short_chunk,
+             "now-playing": now_playing, "artwork-out-of-order": artwork_out_of_order,
              "abandoned-rounds-count": abandoned_rounds_count}
 
 

@@ -1112,11 +1112,20 @@ final class BridgeController {
     /// that ends (nil). The app shows it in a window of its own.
     var onPairingCode: ((String?) -> Void)?
 
+    @ObservationIgnored private lazy var nowPlayingCenter = makeNowPlayingCenter()
+
+    private func makeNowPlayingCenter() -> NowPlayingCenter {
+        NowPlayingCenter { [source] command, positionMs in
+            Task { await source.control(command, positionMs: positionMs) }
+        }
+    }
+
     private func sourceStatusChanged(_ status: SourceStatus) {
         let advertisedChanged = status.advertisedName != sourceStatus.advertisedName
         if advertisedChanged { ownName.set(Set([status.advertisedName].compactMap { $0 })) }
         if status.pairingCode != sourceStatus.pairingCode { onPairingCode?(status.pairingCode) }
         sourceStatus = status
+        nowPlayingCenter.update(status)
         applyDestination()
         if advertisedChanged { updateDiscovered() } else { updateCapture() }
     }

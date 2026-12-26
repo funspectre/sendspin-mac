@@ -45,7 +45,11 @@ These hold across the menu. A new state should follow them, or change them here 
 9. **Every output is groupable or not, and one rule follows from it.** Every Sendspin speaker
    and the Mac's own output are groupable, unless that's AirPlay; an AirPlay output and Music
    Assistant aren't. While something that isn't groupable plays, nothing can join it.
-10. **Something always plays after a choice.** When nothing left in the group could play, the
+10. **The media keys go to what plays.** While a server's own music plays on this Mac, or is
+    paused, it's in macOS's Now Playing and the media keys control the server
+    (`showsNowPlaying`). When the server plays the Mac's own sound back here, they stay with the
+    app that sound is from.
+11. **Something always plays after a choice.** When nothing left in the group could play, the
     Mac's own output takes over.
 
 ## Rows
