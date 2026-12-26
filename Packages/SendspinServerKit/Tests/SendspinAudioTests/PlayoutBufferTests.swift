@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import SendspinAudio
 
@@ -110,6 +111,41 @@ struct PlayoutBufferTests {
         let other = ppm > 0 ? counters.droppedFrames : counters.repeatedFrames
         #expect((260...320).contains(corrected))
         #expect(other < 20)
+    }
+
+    /// A frame cut out or played twice is a jump in the waveform, heard as a tick on headphones.
+    /// Of a pure tone x[n + 1] + x[n - 1] = 2 cos(w) x[n], so what's left over is the jump.
+    @Test("Following a drifting clock doesn't tick", arguments: [100.0, -100.0])
+    func followingADriftingClockDoesntTick(ppm: Double) {
+        let rate = 44_100, block = 512, seconds = 20
+        let w = 2 * Double.pi * 997 / Double(rate)
+        let buffer = PlayoutBuffer(sampleRate: rate)
+        var output = [Float](repeating: 0, count: block * 2)
+        var heard: [Double] = []
+        var written = 0
+        for index in 0..<(seconds * rate / block) {
+            while written < (index + 1) * block + rate / 5 {
+                let samples = (0..<block).flatMap { frame -> [Float] in
+                    let value = Float(0.5 * sin(w * Double(written + frame)))
+                    return [value, value]
+                }
+                samples.withUnsafeBufferPointer {
+                    buffer.write($0, timestampUs: Int64(Double(written) * 1_000_000 / Double(rate)))
+                }
+                written += block
+            }
+            let outputUs = Double(index * block) * 1_000_000 / Double(rate) * (1 + ppm / 1_000_000)
+            output.withUnsafeMutableBufferPointer {
+                buffer.render(into: $0.baseAddress!, frames: block, outputUs: outputUs)
+            }
+            heard += stride(from: 0, to: output.count, by: 2).map { Double(output[$0]) }
+        }
+        let corrections = ppm > 0 ? buffer.counters.droppedFrames : buffer.counters.repeatedFrames
+        #expect(corrections > 50)
+        #expect(buffer.counters.snaps == 1)
+        var worst = 0.0
+        for n in 1..<(heard.count - 1) { worst = max(worst, abs(heard[n + 1] + heard[n - 1] - 2 * cos(w) * heard[n])) }
+        #expect(worst < 0.002)
     }
 
     @Test func catchesUpInOneShotAfterAnUnderrun() {

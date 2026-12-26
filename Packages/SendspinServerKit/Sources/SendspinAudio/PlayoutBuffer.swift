@@ -4,7 +4,8 @@
 /// It follows the player role's suggested correction strategy (player/v1.md, Sample deletion
 /// and insertion). In one shot at the start, after an underrun, and when the error passes
 /// 1 ms: drop what's late, or wait in silence. Otherwise single frames are dropped or repeated
-/// while the error is outside a 100 µs dead band, never more than 0.5% of the frames played.
+/// while the error is outside a 100 µs dead band, never more than 0.5% of the frames played,
+/// each blended in over 5 ms so it isn't heard.
 /// The error is smoothed over about 200 ms first, since the output's timestamps jitter by
 /// some tens of µs, and corrected at the start of a render.
 ///
@@ -46,12 +47,16 @@ final class PlayoutBuffer {
 
     /// Frames per soft correction: about 21 µs, whatever the rate.
     let correctionFrames: Int
+    /// A soft correction is spread over about 5 ms: a frame cut out or repeated is a jump in
+    /// the waveform, heard as a tick on headphones.
+    private let blendFrames: Int
 
     init(sampleRate: Int, capacitySeconds: Int = 4) {
         self.sampleRate = sampleRate
         capacityFrames = sampleRate * capacitySeconds
         ring = .allocate(capacity: capacityFrames * Self.channels)
         correctionFrames = max(1, Int((21 * Double(sampleRate) / 1_000_000).rounded()))
+        blendFrames = sampleRate / 200
     }
 
     deinit {
@@ -146,21 +151,18 @@ final class PlayoutBuffer {
             } else if abs(smoothedErrorUs) > Self.deadBandUs,
                       framesSinceCorrection * 5 >= correctionFrames * 1_000 {
                 // At most 0.5%: N frames per 200 N played.
-                let step = min(correctionFrames, frames)
-                if smoothedErrorUs > 0 {
-                    drop(min(step, queuedFrames))
-                    counters.droppedFrames += step
-                    smoothedErrorUs -= Double(step) * frameUs
-                } else {
-                    for i in 0..<step {
-                        (output + i * Self.channels).update(from: ring + readFrame * Self.channels,
-                                                            count: Self.channels)
+                let late = smoothedErrorUs > 0
+                let step = late ? correctionFrames : -correctionFrames
+                written = blend(into: output, frames: frames, skipping: step)
+                if written > 0 {
+                    if late {
+                        counters.droppedFrames += correctionFrames
+                    } else {
+                        counters.repeatedFrames += correctionFrames
                     }
-                    written = step
-                    counters.repeatedFrames += step
-                    smoothedErrorUs += Double(step) * frameUs
+                    smoothedErrorUs -= Double(step) * frameUs
+                    framesSinceCorrection = 0
                 }
-                framesSinceCorrection = 0
             }
         }
         if !needsSnap {
@@ -171,6 +173,25 @@ final class PlayoutBuffer {
             }
         }
         (output + written * Self.channels).update(repeating: 0, count: (frames - written) * Self.channels)
+    }
+
+    /// Play on, and move `step` frames ahead (or back, below 0) meanwhile, blending from the audio
+    /// as it was to the audio moved. Returns the frames written: none when there's too little
+    /// queued, or no audio before it to go back to.
+    private func blend(into output: UnsafeMutablePointer<Float>, frames: Int, skipping step: Int) -> Int {
+        let count = min(frames, blendFrames)
+        guard count > abs(step), queuedFrames >= count + max(0, step),
+              step > 0 || framesSinceCorrection >= -step && queuedFrames - step <= capacityFrames else { return 0 }
+        for i in 0..<count {
+            let from = ring + (readFrame + i) % capacityFrames * Self.channels
+            let to = ring + (readFrame + i + step + capacityFrames) % capacityFrames * Self.channels
+            let share = Float(i + 1) / Float(count)
+            for channel in 0..<Self.channels {
+                output[i * Self.channels + channel] = from[channel] + share * (to[channel] - from[channel])
+            }
+        }
+        drop(count + step)
+        return count
     }
 
     private func drop(_ frames: Int) {
