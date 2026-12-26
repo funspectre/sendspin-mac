@@ -15,6 +15,18 @@ public enum ServerClock {
         micros(fromHostTime: mach_absolute_time())
     }
 
+    /// How long the Mac has slept since it started. The clock stands still meanwhile, so another
+    /// device's clock is that much further on after a sleep.
+    static func sleptMicros() -> Int64 {
+        while true {
+            let before = mach_absolute_time()
+            let continuous = mach_continuous_time()
+            // Interrupted between the reads: they don't belong together.
+            guard micros(fromHostTime: mach_absolute_time() - before) < 50 else { continue }
+            return micros(fromHostTime: continuous - before)
+        }
+    }
+
     public static func micros(fromHostTime hostTime: UInt64) -> Int64 {
         let nanos = hostTime.multipliedFullWidth(by: UInt64(timebase.numer))
         let (quotient, _) = UInt64(timebase.denom).dividingFullWidth(nanos)
