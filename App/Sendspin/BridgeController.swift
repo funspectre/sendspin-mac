@@ -690,6 +690,8 @@ final class BridgeController {
         var name: String?
         var transportType: UInt32?
         var isHeadphones: Bool
+        /// Without it, the app applies the volume to what it plays there (`softwareVolumes`).
+        var hasVolumeControl: Bool
 
         nonisolated init(_ device: AudioDevice) {
             self.device = device
@@ -697,6 +699,7 @@ final class BridgeController {
             name = device.name
             transportType = device.transportType
             isHeadphones = device.isHeadphones
+            hasVolumeControl = device.hasVolumeControl
         }
     }
 
@@ -776,7 +779,7 @@ final class BridgeController {
     private func setLocalDevice(_ local: LocalOutput?, volume: Float32?) {
         let changed = local?.device != localDevice?.device
         localDevice = local
-        localVolume = volume.map { Int(($0 * 100).rounded()) }
+        localVolume = local.flatMap { self.volume(of: $0, reading: volume) }
         guard changed else {
             updateLocalStatus()
             return
@@ -886,7 +889,9 @@ final class BridgeController {
             }
             release(serverOutputObservations)
             serverOutputObservations = observations
-            serverOutputVolume = volume.map { Int(($0 * 100).rounded()) }
+            // Before it plays, and as set by now.
+            serverOutputVolume = output.flatMap { self.volume(of: $0, reading: volume) }
+            if let volume = output.flatMap(softwareVolume(of:)) { player?.setVolume(volume) }
             let old = serverPlayer
             serverPlayer = player
             await source.setPlayerOutput(player)
@@ -895,7 +900,8 @@ final class BridgeController {
     }
 
     private func serverOutputVolumeChanged() {
-        guard let device = serverOutput?.device else { return }
+        guard let output = serverOutput, output.hasVolumeControl else { return }
+        let device = output.device
         Task {
             let volume = await coreAudio.run { device.mainVolume }
             guard serverOutput?.device == device else { return }
@@ -903,15 +909,43 @@ final class BridgeController {
         }
     }
 
-    /// The volume of the output a server's audio plays on: the device's own.
+    /// The volume of the output a server's audio plays on.
     func setServerOutputVolume(_ volume: Int) {
-        guard let device = serverOutput?.device else { return }
-        serverOutputVolume = volume
-        if serverPlaysOnOwnOutput {
-            setPlayerVolume(Self.localKey, volume)
+        guard let serverOutput else { return }
+        setVolume(volume, of: serverOutput)
+    }
+
+    /// The volumes, by UID, of outputs that have none of their own to set: they apply to what the
+    /// app plays there, not to what the Mac plays there directly.
+    private var softwareVolumes = UserDefaults.standard.dictionary(forKey: "softwareVolumes") as? [String: Int] ?? [:]
+
+    /// Nil for an output with its own volume. Full volume until it's set: the output's knob rules.
+    private func softwareVolume(of output: LocalOutput) -> Int? {
+        output.hasVolumeControl ? nil : output.uid.flatMap { softwareVolumes[$0] } ?? 100
+    }
+
+    /// An output's volume, 0…100, `reading` its own.
+    private func volume(of output: LocalOutput, reading: Float32?) -> Int? {
+        softwareVolume(of: output) ?? reading.map { Int(($0 * 100).rounded()) }
+    }
+
+    /// Set an output's own volume, or the one applied to what the app plays there.
+    private func setVolume(_ volume: Int, of output: LocalOutput) {
+        let isLocal = output.device == localDevice?.device
+        let isServer = output.device == serverOutput?.device
+        if isLocal { localVolume = volume }
+        if isServer { serverOutputVolume = volume }
+        if output.hasVolumeControl {
+            coreAudio.async { output.device.mainVolume = Float32(volume) / 100 }
         } else {
-            coreAudio.async { device.mainVolume = Float32(volume) / 100 }
+            if let uid = output.uid {
+                softwareVolumes[uid] = volume
+                defaults.set(softwareVolumes, forKey: "softwareVolumes")
+            }
+            if isLocal { localPlayer?.setVolume(volume) }
+            if isServer { serverPlayer?.setVolume(volume) }
         }
+        if isLocal { updateLocalStatus() }
     }
 
     func unmuteServerPlayback() {
@@ -919,7 +953,8 @@ final class BridgeController {
     }
 
     private func localVolumeChanged() {
-        guard let device = localDevice?.device else { return }
+        guard let output = localDevice, output.hasVolumeControl else { return }
+        let device = output.device
         Task {
             let volume = await coreAudio.run { device.mainVolume }
             guard localDevice?.device == device else { return }
@@ -954,6 +989,7 @@ final class BridgeController {
                 return
             }
             player.isMuted = deviceMuted
+            if let volume = localDevice.flatMap(softwareVolume(of:)) { player.setVolume(volume) }
             localPlayer = player
             Task { await group.add(output: player) }
             updateLocalStatus()
@@ -961,10 +997,10 @@ final class BridgeController {
         }
     }
 
-    /// The device's own volume, 0…100: the slider in its row.
+    /// Its volume, 0…100: the slider in its row.
     private(set) var localVolume: Int?
 
-    /// Its status in the list: always connected, with the device's own volume. Only while
+    /// Its status in the list: always connected, with its volume. Only while
     /// it's ticked does it count in the group (its volume, whether a speaker is connected).
     private func updateLocalStatus() {
         guard let localPlayer else {
@@ -992,13 +1028,14 @@ final class BridgeController {
                                 canSetVolume: localVolume != nil, canMute: true)
     }
 
-    /// Its row while the Mac plays on it directly: its volume is the Mac's volume then.
+    /// Its row while the Mac plays on it directly: its volume is the Mac's volume then, and one
+    /// the app would have to apply can't be set.
     private var directStatus: PlayerStatus {
         var status = PlayerStatus()
         status.connection = .connected
         status.name = localDevice?.name
-        status.volume = localVolume
-        status.canSetVolume = localVolume != nil
+        status.volume = localPlayer != nil || localDevice?.hasVolumeControl == true ? localVolume : nil
+        status.canSetVolume = status.volume != nil
         return status
     }
 
@@ -2194,10 +2231,8 @@ final class BridgeController {
 
     func setPlayerVolume(_ instanceName: String, _ volume: Int) {
         if instanceName == Self.localKey {
-            guard let device = localDevice?.device else { return }
-            localVolume = volume
-            coreAudio.async { device.mainVolume = Float32(volume) / 100 }
-            updateLocalStatus()
+            guard let localDevice else { return }
+            setVolume(volume, of: localDevice)
         } else {
             Task { await sessions[instanceName]?.setVolume(volume) }
         }

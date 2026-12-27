@@ -12,8 +12,8 @@ import SendspinServerKit
 /// timestamp as apps add it for lip sync, and the drift of the output's own clock, which
 /// `PlayoutBuffer` follows. The audio is converted to the output's rate when they differ.
 ///
-/// The output runs only while the group plays. Its volume is the device's own; mute is applied
-/// here, so the device is left as the user set it.
+/// The output runs only while the group plays. Its volume is the device's own, or `setVolume`'s when
+/// the device has none to set; mute is applied here, so the device is left as the user set it.
 public final class LocalPlayer: PlayerOutput, @unchecked Sendable {
     public let device: AudioDevice
 
@@ -24,6 +24,9 @@ public final class LocalPlayer: PlayerOutput, @unchecked Sendable {
     private var playout: PlayoutBuffer
     private var latencyUs: Double
     private var muted = false
+    private var amplitude: Float = 1
+    /// What the output rounds the audio to; nil when that's no coarser than float.
+    private var bitDepth: Int?
     private var wantsOutput = false
     /// The clock of `play`'s timestamps; nil for host time.
     private var remoteClock: RemoteClock?
@@ -33,7 +36,7 @@ public final class LocalPlayer: PlayerOutput, @unchecked Sendable {
     private var blocksPlayed = 0
 
     // Render thread only.
-    private var gain: Float = 1
+    private var gain: OutputGain
 
     // On `queue`.
     private var unit: AudioUnit?
@@ -44,6 +47,7 @@ public final class LocalPlayer: PlayerOutput, @unchecked Sendable {
         self.device = device
         let rate = Int(device.nominalSampleRate)
         playout = PlayoutBuffer(sampleRate: rate)
+        gain = OutputGain(sampleRate: rate)
         latencyUs = Self.outputLatencyUs(device)
         rateObservation = device.observe(kAudioDevicePropertyNominalSampleRate, queue: queue) { [weak self] in
             self?.rateChanged()
@@ -80,6 +84,11 @@ public final class LocalPlayer: PlayerOutput, @unchecked Sendable {
     public var isMuted: Bool {
         get { lock.withLock { muted } }
         set { lock.withLock { muted = newValue } }
+    }
+
+    /// Set the volume applied to the audio, 0…100: for a device without its own (`hasVolumeControl`).
+    public func setVolume(_ volume: Int) {
+        lock.withLock { amplitude = OutputGain.amplitude(volume: volume) }
     }
 
     /// Stop for good, once the group no longer has it: the output is released.
@@ -148,6 +157,8 @@ public final class LocalPlayer: PlayerOutput, @unchecked Sendable {
         guard wanted != running else { return }
         if wanted {
             do {
+                let depth = device.outputBitDepth
+                lock.withLock { bitDepth = depth }
                 let unit = try unit ?? makeUnit()
                 self.unit = unit
                 try check("AudioOutputUnitStart", AudioOutputUnitStart(unit))
@@ -242,28 +253,17 @@ public final class LocalPlayer: PlayerOutput, @unchecked Sendable {
     private func render(_ ioData: UnsafeMutablePointer<AudioBufferList>, frames: Int, timestamp: AudioTimeStamp) {
         let buffers = UnsafeMutableAudioBufferListPointer(ioData)
         guard let samples = buffers[0].mData?.assumingMemoryBound(to: Float.self) else { return }
-        let target: Float
-        if timestamp.mFlags.contains(.hostTimeValid) {
-            let hostUs = Double(ServerClock.micros(fromHostTime: timestamp.mHostTime))
-            target = lock.withLock {
-                let heardUs = hostUs + latencyUs
-                let outputUs = remoteClock.map { Double($0.serverTime(hostUs: Int64(heardUs))) } ?? heardUs
-                playout.render(into: samples, frames: frames, outputUs: outputUs)
-                return muted ? 0 : 1
-            }
-        } else {
+        guard timestamp.mFlags.contains(.hostTimeValid) else {
             samples.update(repeating: 0, count: frames * PlayoutBuffer.channels)
-            target = gain
+            return
         }
-        // Mute and unmute fade over one render, so they don't click.
-        if gain != 1 || target != 1 {
-            let step = (target - gain) / Float(max(1, frames))
-            for frame in 0..<frames {
-                let frameGain = gain + step * Float(frame + 1)
-                samples[2 * frame] *= frameGain
-                samples[2 * frame + 1] *= frameGain
-            }
-            gain = target
+        let hostUs = Double(ServerClock.micros(fromHostTime: timestamp.mHostTime))
+        let (target, bitDepth) = lock.withLock {
+            let heardUs = hostUs + latencyUs
+            let outputUs = remoteClock.map { Double($0.serverTime(hostUs: Int64(heardUs))) } ?? heardUs
+            playout.render(into: samples, frames: frames, outputUs: outputUs)
+            return (muted ? 0 : amplitude, self.bitDepth)
         }
+        gain.apply(to: samples, frames: frames, target: target, bitDepth: bitDepth)
     }
 }

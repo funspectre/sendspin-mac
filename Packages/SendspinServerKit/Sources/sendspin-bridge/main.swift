@@ -546,7 +546,8 @@ func runSource(_ options: Options) async {
         do {
             let device = try AudioDevice.output(matching: local)
             localPlayer = LocalPlayer(device: device)
-            await client.setPlayerVolume(device.mainVolume.map { Int(($0 * 100).rounded()) })
+            // Without a volume of its own, the player applies it, from full volume.
+            await client.setPlayerVolume(device.hasVolumeControl ? device.mainVolume.map { Int(($0 * 100).rounded()) } : 100)
         } catch {
             fail("\(error)")
         }
@@ -554,7 +555,12 @@ func runSource(_ options: Options) async {
     }
     let volumeTask = Task { [localPlayer] in
         for await volume in client.volumeCommands {
-            localPlayer?.device.mainVolume = Float32(volume) / 100
+            guard let localPlayer else { continue }
+            if localPlayer.device.hasVolumeControl {
+                localPlayer.device.mainVolume = Float32(volume) / 100
+            } else {
+                localPlayer.setVolume(volume)
+            }
             await client.setPlayerVolume(volume)
         }
     }

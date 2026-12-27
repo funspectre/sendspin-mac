@@ -130,6 +130,12 @@ buffer grows to its output latency when that's longer. Alone, the Mac plays on i
 (see above). Either way the slider is the device's own volume. Muting the Mac mutes it too,
 without touching the device's own mute.
 
+Some outputs have no volume a Mac can set: a DJ controller or DAC with only a knob, HDMI, an
+aggregate device. There the app applies the volume to what it plays itself, a server's audio or
+the Mac's sound in sync with Sendspin speakers (`OutputGain`), and remembers it per output, from
+100 at first. While the Mac plays on such an output directly there's no slider, as in the Sound
+menu, unless a server plays there too: then it's for the server's audio alone.
+
 The chevron in its row changes it, with the same list as for a server's audio (below). While the
 Mac plays directly that's the Mac's output, as in the Sound menu; while it plays through Sendspin,
 the new one plays along, and takes over when the Mac plays directly again. A server's audio that
@@ -172,7 +178,7 @@ On the Mac's own output, or on an output chosen for it: under "Move" while it pl
 chevron in its own row once it plays elsewhere, or in Settings any time. The choice is only about the server's audio; the Mac's own sound stays where it
 is. The list is the Sound menu's without Sendspin's own device, which would send the audio out
 again; outputs with the same name say how they connect ("FiiO BTR5 (USB)"). The server's volume
-is that output's own. A chosen output that goes away stays chosen, "(not connected)" in the list:
+is that output's own, or the app's where it has none (see above). A chosen output that goes away stays chosen, "(not connected)" in the list:
 the Mac's own output takes over, and it plays there again once it's back.
 
 ### Pairing: by a code shown on this Mac

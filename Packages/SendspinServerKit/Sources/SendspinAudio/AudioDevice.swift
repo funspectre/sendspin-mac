@@ -148,6 +148,27 @@ public struct AudioDevice: Hashable, Sendable {
         }
     }
 
+    /// Whether its volume can be set (`mainVolume`). Outputs with only a knob, such as DJ
+    /// controllers, and HDMI and aggregate devices have no volume that can.
+    public var hasVolumeControl: Bool {
+        var address = Self.address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput)
+        var settable = DarwinBoolean(false)
+        return AudioObjectHasProperty(id, &address)
+            && AudioObjectIsPropertySettable(id, &address, &settable) == noErr && settable.boolValue
+    }
+
+    /// The bits its output rounds audio to; nil when that's no coarser than 32-bit float, whose
+    /// samples have 24 bits of precision, or when it isn't PCM.
+    var outputBitDepth: Int? {
+        guard let stream = firstStream(scope: kAudioObjectPropertyScopeOutput),
+              let format = AudioDevice(id: stream).scalar(kAudioStreamPropertyPhysicalFormat,
+                                                          kAudioObjectPropertyScopeGlobal,
+                                                          as: AudioStreamBasicDescription.self),
+              format.mFormatID == kAudioFormatLinearPCM, format.mFormatFlags & kAudioFormatFlagIsFloat == 0,
+              (8...24).contains(format.mBitsPerChannel) else { return nil }
+        return Int(format.mBitsPerChannel)
+    }
+
     public var isMuted: Bool? {
         get { scalar(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput, as: UInt32.self).map { $0 != 0 } }
         nonmutating set {
